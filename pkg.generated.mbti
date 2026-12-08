@@ -1,0 +1,117 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "yingzheng126/moon_labor"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn annual_leave_days(Int32) -> Int32
+
+pub fn annual_leave_prorated(Int32, Int32, Int32) -> Int32
+
+pub fn average_monthly_wage(Array[Int64]) -> Int64
+
+pub fn compensation_months_x2(Date, Date) -> Int32
+
+pub fn daily_wage_cents(Int64) -> Int64
+
+pub fn days_between(Date, Date) -> Int64
+
+pub fn days_in_month(Int32, Int32) -> Int32
+
+pub fn div_round(Int64, Int64) -> Int64
+
+pub fn estimate_termination(TerminationKind, Date, Date, Int64, Int64, Int64) -> TerminationEstimate
+
+pub fn format_months_x2(Int32) -> String
+
+pub fn format_yuan(Int64) -> String
+
+pub fn hourly_wage_cents(Int64) -> Int64
+
+pub fn is_leap_year(Int32) -> Bool
+
+pub fn no_contract_double_wage(Int64, Int32) -> Int64
+
+pub fn no_contract_payable_months(Int32) -> Int32
+
+pub fn non_compete_monthly_floor(Int64) -> Int64
+
+pub fn overtime_pay(Int64, Int32, Int32, Int32) -> OvertimeResult
+
+pub fn parse_date(String) -> Date?
+
+pub fn parse_yuan(String) -> Int64?
+
+pub fn probation_wage_floor(Int64, Int64) -> Int64
+
+pub fn render_termination_report(TerminationEstimate, Date, Date, Int64) -> String
+
+pub fn service_months(Date, Date) -> Int32
+
+pub fn severance(Date, Date, Int64, Int64) -> SeveranceResult
+
+pub fn unused_leave_pay(Int64, Int32) -> UnusedLeaveResult
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Date {
+  year : Int32
+  month : Int32
+  day : Int32
+}
+pub fn Date::add_days(Self, Int32) -> Self
+pub fn Date::add_months(Self, Int32) -> Self
+pub fn Date::compare(Self, Self) -> Int32
+pub fn Date::is_valid(Self) -> Bool
+pub fn Date::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OvertimeResult {
+  weekday_cents : Int64
+  rest_day_cents : Int64
+  holiday_cents : Int64
+  total_cents : Int64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SeveranceResult {
+  months_x2 : Int32
+  base_cents : Int64
+  capped : Bool
+  amount_cents : Int64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TerminationEstimate {
+  kind : TerminationKind
+  months_x2 : Int32
+  capped : Bool
+  compensation_cents : Int64
+  notice_pay_cents : Int64
+  damages_cents : Int64
+  total_cents : Int64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TerminationKind {
+  Negotiated
+  NoFaultNotice
+  EconomicLayoff
+  ContractExpiry
+  Unlawful
+}
+pub fn TerminationKind::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UnusedLeaveResult {
+  total_cents : Int64
+  additional_cents : Int64
+}
+
+// Type aliases
+
+// Traits

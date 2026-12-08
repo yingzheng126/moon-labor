@@ -1,0 +1,274 @@
+///|
+test "parse and format dates" {
+  let d = @moon_labor.parse_date("2026-12-09").unwrap()
+  assert_eq(d.year, 2026)
+  assert_eq(d.month, 12)
+  assert_eq(d.day, 9)
+  assert_eq(d.to_string(), "2026-12-09")
+  assert_eq(@moon_labor.parse_date("2026-02-29"), None)
+  assert_true(@moon_labor.parse_date("2024-02-29") is Some(_))
+  assert_eq(@moon_labor.parse_date("2026/12/09"), None)
+  assert_eq(@moon_labor.parse_date(""), None)
+}
+
+///|
+test "date arithmetic" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  assert_eq(@moon_labor.days_between(start, end), 1278L)
+  assert_eq(start.add_days(1).to_string(), "2020-03-02")
+  assert_eq(end.add_days(1).to_string(), "2023-09-01")
+  assert_eq(
+    @moon_labor.parse_date("2026-01-31").unwrap().add_months(1).to_string(),
+    "2026-02-28",
+  )
+  assert_eq(
+    @moon_labor.parse_date("2024-01-31").unwrap().add_months(1).to_string(),
+    "2024-02-29",
+  )
+  assert_eq(start.add_months(42).to_string(), "2023-09-01")
+  assert_true(start.compare(end) < 0)
+  assert_eq(start.compare(start), 0)
+}
+
+///|
+test "format and parse yuan" {
+  assert_eq(@moon_labor.format_yuan(1234567L), "12,345.67")
+  assert_eq(@moon_labor.format_yuan(0L), "0.00")
+  assert_eq(@moon_labor.format_yuan(5L), "0.05")
+  assert_eq(@moon_labor.format_yuan(-50000L), "-500.00")
+  assert_eq(@moon_labor.format_yuan(100000000L), "1,000,000.00")
+  assert_eq(@moon_labor.parse_yuan("¥12,345.67"), Some(1234567L))
+  assert_eq(@moon_labor.parse_yuan("8000"), Some(800000L))
+  assert_eq(@moon_labor.parse_yuan("-500.5"), Some(-50050L))
+  assert_eq(@moon_labor.parse_yuan("12.345"), None)
+  assert_eq(@moon_labor.parse_yuan("abc"), None)
+  assert_eq(@moon_labor.parse_yuan(""), None)
+}
+
+///|
+test "div_round" {
+  assert_eq(@moon_labor.div_round(10L, 3L), 3L)
+  assert_eq(@moon_labor.div_round(11L, 3L), 4L)
+  assert_eq(@moon_labor.div_round(5L, 2L), 3L)
+  assert_eq(@moon_labor.div_round(-5L, 2L), -3L)
+  assert_eq(@moon_labor.div_round(100L, 0L), 0L)
+}
+
+///|
+test "service months and compensation months" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  // 3 年 6 个月 -> 4 个月补偿
+  assert_eq(
+    @moon_labor.service_months(
+      start,
+      @moon_labor.parse_date("2023-08-31").unwrap(),
+    ),
+    42,
+  )
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      start,
+      @moon_labor.parse_date("2023-08-31").unwrap(),
+    ),
+    8,
+  )
+  // 3 年 5 个月 -> 3.5 个月
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      start,
+      @moon_labor.parse_date("2023-07-31").unwrap(),
+    ),
+    7,
+  )
+  // 不满六个月 -> 半个月
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      start,
+      @moon_labor.parse_date("2020-07-31").unwrap(),
+    ),
+    1,
+  )
+  // 恰满六个月 -> 一个月
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      start,
+      @moon_labor.parse_date("2020-08-31").unwrap(),
+    ),
+    2,
+  )
+  // 恰满一年 -> 一个月
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      start,
+      @moon_labor.parse_date("2021-02-28").unwrap(),
+    ),
+    2,
+  )
+}
+
+///|
+test "average monthly wage" {
+  assert_eq(
+    @moon_labor.average_monthly_wage([1000000L, 1000000L, 1000000L]),
+    1000000L,
+  )
+  assert_eq(@moon_labor.average_monthly_wage([]), 0L)
+  assert_eq(@moon_labor.average_monthly_wage([100L, 101L]), 101L)
+}
+
+///|
+test "severance without cap" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  // 平均工资 10000 元，4 个月 -> 40000 元
+  let result = @moon_labor.severance(start, end, 1000000L, 0L)
+  assert_eq(result.months_x2, 8)
+  assert_eq(result.capped, false)
+  assert_eq(result.amount_cents, 4000000L)
+}
+
+///|
+test "severance with three-times cap and twelve-year limit" {
+  let start = @moon_labor.parse_date("2005-01-01").unwrap()
+  let end = @moon_labor.parse_date("2025-12-31").unwrap()
+  // 平均工资 60000 元，当地平均 10000 元 -> 基数封顶 30000 元，年限封顶 12 年
+  let result = @moon_labor.severance(start, end, 6000000L, 1000000L)
+  assert_eq(result.capped, true)
+  assert_eq(result.base_cents, 3000000L)
+  assert_eq(result.months_x2, 24)
+  assert_eq(result.amount_cents, 36000000L)
+  // 未超三倍时不封顶，年限也不截断
+  let uncapped = @moon_labor.severance(start, end, 2000000L, 1000000L)
+  assert_eq(uncapped.capped, false)
+  assert_eq(uncapped.months_x2, 42)
+}
+
+///|
+test "termination estimates N, N+1, 2N" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  let negotiated = @moon_labor.estimate_termination(
+    Negotiated,
+    start,
+    end,
+    1000000L,
+    0L,
+    0L,
+  )
+  assert_eq(negotiated.total_cents, 4000000L)
+  let notice = @moon_labor.estimate_termination(
+    NoFaultNotice,
+    start,
+    end,
+    1000000L,
+    0L,
+    1100000L,
+  )
+  assert_eq(notice.compensation_cents, 4000000L)
+  assert_eq(notice.notice_pay_cents, 1100000L)
+  assert_eq(notice.total_cents, 5100000L)
+  let unlawful = @moon_labor.estimate_termination(
+    Unlawful,
+    start,
+    end,
+    1000000L,
+    0L,
+    0L,
+  )
+  assert_eq(unlawful.compensation_cents, 0L)
+  assert_eq(unlawful.damages_cents, 8000000L)
+  assert_eq(unlawful.total_cents, 8000000L)
+  assert_eq(unlawful.months_x2, 16)
+}
+
+///|
+test "daily and hourly wage" {
+  // 月工资 8700 元 -> 日工资 400 元，小时工资 50 元
+  assert_eq(@moon_labor.daily_wage_cents(870000L), 40000L)
+  assert_eq(@moon_labor.hourly_wage_cents(870000L), 5000L)
+}
+
+///|
+test "overtime pay at 150, 200 and 300 percent" {
+  // 月工资 8700 元，小时工资 50 元：
+  // 工作日加班 2 小时 = 150 元，休息日 8 小时 = 800 元，节假日 8 小时 = 1200 元
+  let result = @moon_labor.overtime_pay(870000L, 120, 480, 480)
+  assert_eq(result.weekday_cents, 15000L)
+  assert_eq(result.rest_day_cents, 80000L)
+  assert_eq(result.holiday_cents, 120000L)
+  assert_eq(result.total_cents, 215000L)
+  assert_eq(@moon_labor.overtime_pay(870000L, 0, 0, 0).total_cents, 0L)
+}
+
+///|
+test "annual leave entitlement by cumulative service" {
+  assert_eq(@moon_labor.annual_leave_days(11), 0)
+  assert_eq(@moon_labor.annual_leave_days(12), 5)
+  assert_eq(@moon_labor.annual_leave_days(119), 5)
+  assert_eq(@moon_labor.annual_leave_days(120), 10)
+  assert_eq(@moon_labor.annual_leave_days(239), 10)
+  assert_eq(@moon_labor.annual_leave_days(240), 15)
+  assert_eq(@moon_labor.annual_leave_days(480), 15)
+}
+
+///|
+test "annual leave prorated in joining or leaving year" {
+  // 全年应休 10 天，在本单位已过 182 天 -> 折算 4 天（1820/365=4.98 取整）
+  assert_eq(@moon_labor.annual_leave_prorated(10, 182, 0), 4)
+  assert_eq(@moon_labor.annual_leave_prorated(10, 182, 3), 1)
+  assert_eq(@moon_labor.annual_leave_prorated(10, 182, 9), 0)
+  assert_eq(@moon_labor.annual_leave_prorated(5, 365, 0), 5)
+}
+
+///|
+test "unused annual leave payout" {
+  // 月工资 8700 元，日工资 400 元，未休 5 天：
+  // 总额 300% = 6000 元，另行支付 200% = 4000 元
+  let result = @moon_labor.unused_leave_pay(870000L, 10)
+  assert_eq(result.total_cents, 600000L)
+  assert_eq(result.additional_cents, 400000L)
+  // 未休半天
+  let half = @moon_labor.unused_leave_pay(870000L, 1)
+  assert_eq(half.total_cents, 60000L)
+  assert_eq(half.additional_cents, 40000L)
+}
+
+///|
+test "probation floor, no-contract double wage, non-compete floor" {
+  // 约定工资 10000 元的 80% = 8000 元，高于最低工资 2500 元
+  assert_eq(@moon_labor.probation_wage_floor(1000000L, 250000L), 800000L)
+  // 约定工资 3000 元的 80% = 2400 元，低于最低工资 2500 元，取 2500 元
+  assert_eq(@moon_labor.probation_wage_floor(300000L, 250000L), 250000L)
+  assert_eq(@moon_labor.no_contract_payable_months(1), 0)
+  assert_eq(@moon_labor.no_contract_payable_months(8), 7)
+  assert_eq(@moon_labor.no_contract_payable_months(24), 11)
+  assert_eq(@moon_labor.no_contract_double_wage(1000000L, 8), 7000000L)
+  assert_eq(@moon_labor.non_compete_monthly_floor(1000000L), 300000L)
+}
+
+///|
+test "render termination report" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  let estimate = @moon_labor.estimate_termination(
+    NoFaultNotice,
+    start,
+    end,
+    1000000L,
+    0L,
+    1000000L,
+  )
+  let report = @moon_labor.render_termination_report(
+    estimate,
+    start,
+    end,
+    1000000L,
+  )
+  assert_true(report.contains("协商") == false)
+  assert_true(report.contains("无过失性辞退"))
+  assert_true(report.contains("40,000.00"))
+  assert_true(report.contains("50,000.00"))
+  assert_eq(@moon_labor.format_months_x2(8), "4")
+  assert_eq(@moon_labor.format_months_x2(7), "3.5")
+}
