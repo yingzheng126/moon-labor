@@ -260,10 +260,7 @@ test "render termination report" {
     1000000L,
   )
   let report = @moon_labor.render_termination_report(
-    estimate,
-    start,
-    end,
-    1000000L,
+    estimate, start, end, 1000000L,
   )
   assert_true(report.contains("协商") == false)
   assert_true(report.contains("无过失性辞退"))
@@ -271,4 +268,12 @@ test "render termination report" {
   assert_true(report.contains("50,000.00"))
   assert_eq(@moon_labor.format_months_x2(8), "4")
   assert_eq(@moon_labor.format_months_x2(7), "3.5")
+}
+
+///|
+test "sick leave pay floor" {
+  // 月工资 10000 元按 60% 计为 6000 元，高于最低工资 2500 元的 80%
+  assert_eq(@moon_labor.sick_leave_pay_floor(1000000L, 60L, 250000L), 600000L)
+  // 月工资 3000 元按 60% 计为 1800 元，低于 2500 元的 80%（2000 元），取 2000 元
+  assert_eq(@moon_labor.sick_leave_pay_floor(300000L, 60L, 250000L), 200000L)
 }

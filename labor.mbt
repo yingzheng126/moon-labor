@@ -82,12 +82,20 @@ pub fn parse_date(s : String) -> Date? {
     month: digits_to_int(chars, 5, 2),
     day: digits_to_int(chars, 8, 2),
   }
-  if date.is_valid() { Some(date) } else { None }
+  if date.is_valid() {
+    Some(date)
+  } else {
+    None
+  }
 }
 
 ///|
 fn pad2(n : Int32) -> String {
-  if n < 10 { "0" + n.to_string() } else { n.to_string() }
+  if n < 10 {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
 }
 
 ///|
@@ -110,11 +118,23 @@ pub fn Date::to_string(self : Date) -> String {
 /// 比较两个日期：self 在 other 之前返回 -1，相同返回 0，之后返回 1。
 pub fn Date::compare(self : Date, other : Date) -> Int32 {
   if self.year != other.year {
-    if self.year < other.year { -1 } else { 1 }
+    if self.year < other.year {
+      -1
+    } else {
+      1
+    }
   } else if self.month != other.month {
-    if self.month < other.month { -1 } else { 1 }
+    if self.month < other.month {
+      -1
+    } else {
+      1
+    }
   } else if self.day != other.day {
-    if self.day < other.day { -1 } else { 1 }
+    if self.day < other.day {
+      -1
+    } else {
+      1
+    }
   } else {
     0
   }
@@ -161,7 +181,7 @@ pub fn Date::add_days(self : Date, n : Int32) -> Date {
     }
     day += days_in_month(year, month)
   }
-  { year, month, day }
+  { year, month, day, }
 }
 
 ///|
@@ -173,7 +193,7 @@ pub fn Date::add_months(self : Date, n : Int32) -> Date {
   let month = total % 12 + 1
   let max_day = days_in_month(year, month)
   let day = if self.day > max_day { max_day } else { self.day }
-  { year, month, day }
+  { year, month, day, }
 }
 
 // ---------------------------------------------------------------------------
@@ -293,13 +313,16 @@ pub fn service_months(start : Date, end : Date) -> Int32 {
     return 0
   }
   let end_exclusive = end.add_days(1)
-  let mut months =
-    (end_exclusive.year - start.year) * 12 +
+  let mut months = (end_exclusive.year - start.year) * 12 +
     (end_exclusive.month - start.month)
   if start.add_months(months).compare(end_exclusive) > 0 {
     months -= 1
   }
-  if months < 0 { 0 } else { months }
+  if months < 0 {
+    0
+  } else {
+    months
+  }
 }
 
 ///|
@@ -376,7 +399,7 @@ pub fn severance(
     }
   }
   let amount = div_round(base * months_x2.to_int64(), 2L)
-  { months_x2, base_cents: base, capped, amount_cents: amount }
+  { months_x2, base_cents: base, capped, amount_cents: amount, }
 }
 
 ///|
@@ -440,17 +463,20 @@ pub fn estimate_termination(
   local_avg_monthly_cents : Int64,
   last_month_wage_cents : Int64,
 ) -> TerminationEstimate {
-  let base_result = severance(start, end, avg_monthly_cents, local_avg_monthly_cents)
+  let base_result = severance(
+    start, end, avg_monthly_cents, local_avg_monthly_cents,
+  )
   match kind {
-    Negotiated | EconomicLayoff | ContractExpiry => {
-      kind,
-      months_x2: base_result.months_x2,
-      capped: base_result.capped,
-      compensation_cents: base_result.amount_cents,
-      notice_pay_cents: 0L,
-      damages_cents: 0L,
-      total_cents: base_result.amount_cents,
-    }
+    Negotiated | EconomicLayoff | ContractExpiry =>
+      {
+        kind,
+        months_x2: base_result.months_x2,
+        capped: base_result.capped,
+        compensation_cents: base_result.amount_cents,
+        notice_pay_cents: 0L,
+        damages_cents: 0L,
+        total_cents: base_result.amount_cents,
+      }
     NoFaultNotice => {
       let notice = if last_month_wage_cents > 0L {
         last_month_wage_cents
@@ -573,7 +599,11 @@ pub fn annual_leave_prorated(
 ) -> Int32 {
   let accrued = calendar_days_in_period * entitlement_days / 365
   let remaining = accrued - taken_days
-  if remaining < 0 { 0 } else { remaining }
+  if remaining < 0 {
+    0
+  } else {
+    remaining
+  }
 }
 
 ///|
@@ -684,7 +714,11 @@ pub fn render_termination_report(
   sb.write_string("# 解除/终止劳动合同金额测算\n\n")
   sb.write_string("- 情形：" + estimate.kind.label() + "\n")
   sb.write_string(
-    "- 入职日期：" + start.to_string() + "，最后工作日：" + end.to_string() + "\n",
+    "- 入职日期：" +
+    start.to_string() +
+    "，最后工作日：" +
+    end.to_string() +
+    "\n",
   )
   sb.write_string(
     "- 工作年限：" +
@@ -694,10 +728,14 @@ pub fn render_termination_report(
     " 个月）\n",
   )
   sb.write_string(
-    "- 前十二个月平均工资：" + format_yuan(avg_monthly_cents) + " 元\n",
+    "- 前十二个月平均工资：" +
+    format_yuan(avg_monthly_cents) +
+    " 元\n",
   )
   if estimate.capped {
-    sb.write_string("- 已触发三倍封顶（基数按当地平均工资三倍、年限最高十二年）\n")
+    sb.write_string(
+      "- 已触发三倍封顶（基数按当地平均工资三倍、年限最高十二年）\n",
+    )
   }
   sb.write_string("\n| 项目 | 金额（元） |\n| --- | ---: |\n")
   if estimate.compensation_cents > 0L {
@@ -712,7 +750,9 @@ pub fn render_termination_report(
   }
   if estimate.damages_cents > 0L {
     sb.write_string(
-      "| 违法解除赔偿金 | " + format_yuan(estimate.damages_cents) + " |\n",
+      "| 违法解除赔偿金 | " +
+      format_yuan(estimate.damages_cents) +
+      " |\n",
     )
   }
   sb.write_string(
@@ -723,4 +763,22 @@ pub fn render_termination_report(
     "及当地政策为准。\n",
   )
   sb.to_string()
+}
+
+///|
+/// 病假工资下限（分）：病假工资的支付比例由各地规定（常见为本人工资的
+/// 60%–100%，与医疗期长短和工龄有关），由调用方以百分比传入；
+/// 同时不得低于当地最低工资标准的 80%。
+pub fn sick_leave_pay_floor(
+  monthly_wage_cents : Int64,
+  ratio_percent : Int64,
+  local_minimum_wage_cents : Int64,
+) -> Int64 {
+  let by_ratio = div_round(monthly_wage_cents * ratio_percent, 100L)
+  let floor = div_round(local_minimum_wage_cents * 80L, 100L)
+  if by_ratio > floor {
+    by_ratio
+  } else {
+    floor
+  }
 }

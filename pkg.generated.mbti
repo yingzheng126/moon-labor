@@ -52,6 +52,8 @@ pub fn service_months(Date, Date) -> Int32
 
 pub fn severance(Date, Date, Int64, Int64) -> SeveranceResult
 
+pub fn sick_leave_pay_floor(Int64, Int64, Int64) -> Int64
+
 pub fn unused_leave_pay(Int64, Int32) -> UnusedLeaveResult
 
 // Errors
