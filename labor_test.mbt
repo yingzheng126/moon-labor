@@ -277,3 +277,28 @@ test "sick leave pay floor" {
   // 月工资 3000 元按 60% 计为 1800 元，低于 2500 元的 80%（2000 元），取 2000 元
   assert_eq(@moon_labor.sick_leave_pay_floor(300000L, 60L, 250000L), 200000L)
 }
+
+///|
+test "compensation months with partial month remainder" {
+  // 入职 15 天：不足六个月，半个月补偿
+  let start = @moon_labor.parse_date("2026-12-01").unwrap()
+  let end = @moon_labor.parse_date("2026-12-15").unwrap()
+  assert_eq(@moon_labor.compensation_months_x2(start, end), 1)
+  // 平均月薪 1 万元、单位提出协商解除：经济补偿 5000 元
+  let estimate = @moon_labor.estimate_termination(
+    Negotiated,
+    start,
+    end,
+    1000000L,
+    0L,
+    1000000L,
+  )
+  assert_eq(estimate.total_cents, 500000L)
+  // 满 3 年又多 15 天：3.5 个月
+  let start2 = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end2 = @moon_labor.parse_date("2023-03-15").unwrap()
+  assert_eq(@moon_labor.compensation_months_x2(start2, end2), 7)
+  // 恰好满 3 年整：3 个月
+  let end3 = @moon_labor.parse_date("2023-02-28").unwrap()
+  assert_eq(@moon_labor.compensation_months_x2(start2, end3), 6)
+}

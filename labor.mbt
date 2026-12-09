@@ -331,10 +331,16 @@ pub fn service_months(start : Date, end : Date) -> Int32 {
 /// 不满六个月的，支付半个月工资。
 /// 例：工作 3 年 6 个月返回 8（即 4 个月）；工作 5 个月返回 1（半个月）。
 pub fn compensation_months_x2(start : Date, end : Date) -> Int32 {
+  if end.compare(start) < 0 {
+    return 0
+  }
   let months = service_months(start, end)
+  // 不足整月的零头天数也算工作时间：如入职 15 天、或满 3 年又多 15 天，
+  // 零头部分按「不满六个月支付半个月」处理，不能漏掉。
+  let has_partial_month = start.add_months(months).compare(end.add_days(1)) < 0
   let years = months / 12
   let remainder = months % 12
-  if remainder == 0 {
+  if remainder == 0 && !has_partial_month {
     years * 2
   } else if remainder >= 6 {
     (years + 1) * 2
