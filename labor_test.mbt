@@ -379,3 +379,77 @@ test "format yuan in Chinese uppercase" {
   assert_eq(@moon_labor.format_yuan_uppercase(5000000L), "伍万元整")
   assert_eq(@moon_labor.format_yuan_uppercase(-50000L), "负伍佰元整")
 }
+
+///|
+test "boundary: hired and left on the same day" {
+  let day = @moon_labor.parse_date("2026-12-11").unwrap()
+  assert_eq(@moon_labor.service_months(day, day), 0)
+  assert_eq(@moon_labor.days_between(day, day), 0L)
+  // 工作不满六个月，经济补偿为半个月工资
+  assert_eq(@moon_labor.compensation_months_x2(day, day), 1)
+  let result = @moon_labor.severance(day, day, 1000000L, 0L)
+  assert_eq(result.amount_cents, 500000L)
+  // 离职日早于入职日：年限与补偿均为 0，不产生负数
+  let earlier = @moon_labor.parse_date("2026-12-01").unwrap()
+  assert_eq(@moon_labor.service_months(day, earlier), 0)
+  assert_eq(@moon_labor.compensation_months_x2(day, earlier), 0)
+  assert_eq(@moon_labor.severance(day, earlier, 1000000L, 0L).amount_cents, 0L)
+}
+
+///|
+test "boundary: zero wage" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  assert_eq(@moon_labor.severance(start, end, 0L, 0L).amount_cents, 0L)
+  assert_eq(@moon_labor.daily_wage_cents(0L), 0L)
+  assert_eq(@moon_labor.hourly_wage_cents(0L), 0L)
+  assert_eq(@moon_labor.overtime_pay(0L, 480, 480, 480).total_cents, 0L)
+  assert_eq(@moon_labor.unused_leave_pay(0L, 10).additional_cents, 0L)
+  assert_eq(@moon_labor.average_monthly_wage([0L, 0L, 0L]), 0L)
+  assert_eq(@moon_labor.non_compete_monthly_floor(0L), 0L)
+  assert_eq(@moon_labor.no_contract_double_wage(0L, 8), 0L)
+  // 工资为 0 时，下限类规则仍按当地最低工资兜底
+  assert_eq(@moon_labor.probation_wage_floor(0L, 250000L), 250000L)
+  assert_eq(@moon_labor.sick_leave_pay_floor(0L, 60L, 250000L), 200000L)
+}
+
+///|
+test "boundary: very long service and the twelve-year cap" {
+  let start = @moon_labor.parse_date("1986-01-01").unwrap()
+  let end = @moon_labor.parse_date("2025-12-31").unwrap()
+  // 工龄 40 年，未封顶时补偿月数为 40 个月
+  assert_eq(@moon_labor.compensation_months_x2(start, end), 80)
+  let uncapped = @moon_labor.severance(start, end, 1000000L, 0L)
+  assert_eq(uncapped.capped, false)
+  assert_eq(uncapped.amount_cents, 40000000L)
+  // 平均工资恰为当地平均三倍：不封顶（高于三倍才封顶）
+  let exactly = @moon_labor.severance(start, end, 3000000L, 1000000L)
+  assert_eq(exactly.capped, false)
+  assert_eq(exactly.months_x2, 80)
+  // 高于三倍一分钱：基数封顶三倍、年限封顶十二年
+  let capped = @moon_labor.severance(start, end, 3000001L, 1000000L)
+  assert_eq(capped.capped, true)
+  assert_eq(capped.base_cents, 3000000L)
+  assert_eq(capped.months_x2, 24)
+  assert_eq(capped.amount_cents, 36000000L)
+  // 超长工龄下年休假仍封顶 15 天，未签合同二倍工资仍封顶 11 个月
+  assert_eq(@moon_labor.annual_leave_days(480), 15)
+  assert_eq(@moon_labor.no_contract_payable_months(480), 11)
+}
+
+///|
+test "boundary: negative inputs are clamped to zero" {
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  assert_eq(@moon_labor.severance(start, end, -1000000L, 0L).amount_cents, 0L)
+  assert_eq(@moon_labor.overtime_pay(870000L, -120, -480, -480).total_cents, 0L)
+  assert_eq(@moon_labor.overtime_pay(-870000L, 120, 480, 480).total_cents, 0L)
+  assert_eq(@moon_labor.unused_leave_pay(870000L, -10).total_cents, 0L)
+  assert_eq(@moon_labor.annual_leave_prorated(-10, 365, 0), 0)
+  assert_eq(@moon_labor.annual_leave_prorated(10, -365, 0), 0)
+  assert_eq(@moon_labor.daily_wage_cents(-870000L), 0L)
+  assert_eq(@moon_labor.no_contract_double_wage(-1000000L, 8), 0L)
+  assert_eq(@moon_labor.non_compete_monthly_floor(-1000000L), 0L)
+  assert_eq(@moon_labor.probation_wage_floor(-1000000L, -250000L), 0L)
+  assert_eq(@moon_labor.sick_leave_pay_floor(-1000000L, 60L, -250000L), 0L)
+}

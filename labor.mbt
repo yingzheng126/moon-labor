@@ -215,6 +215,26 @@ pub fn div_round(numerator : Int64, denominator : Int64) -> Int64 {
 }
 
 ///|
+/// 负数按 0 处理：工资、天数、分钟数等测算输入不应为负，
+/// 传入负数时统一钳制为 0，避免算出负的应付金额。
+fn clamp_non_negative(value : Int64) -> Int64 {
+  if value < 0L {
+    0L
+  } else {
+    value
+  }
+}
+
+///|
+fn clamp_non_negative_int(value : Int32) -> Int32 {
+  if value < 0 {
+    0
+  } else {
+    value
+  }
+}
+
+///|
 /// 把分格式化为元字符串，带千分位和两位小数，如 `12,345.67`、`-500.00`。
 pub fn format_yuan(cents : Int64) -> String {
   let negative = cents < 0L
@@ -394,10 +414,9 @@ pub fn severance(
   local_avg_monthly_cents : Int64,
 ) -> SeveranceResult {
   let mut months_x2 = compensation_months_x2(start, end)
-  let mut base = avg_monthly_cents
+  let mut base = clamp_non_negative(avg_monthly_cents)
   let mut capped = false
-  if local_avg_monthly_cents > 0L &&
-    avg_monthly_cents > local_avg_monthly_cents * 3L {
+  if local_avg_monthly_cents > 0L && base > local_avg_monthly_cents * 3L {
     base = local_avg_monthly_cents * 3L
     capped = true
     if months_x2 > 24 {
@@ -521,13 +540,13 @@ pub fn estimate_termination(
 ///|
 /// 日工资（分）= 月工资 ÷ 21.75，四舍五入到分。
 pub fn daily_wage_cents(monthly_wage_cents : Int64) -> Int64 {
-  div_round(monthly_wage_cents * 100L, 2175L)
+  div_round(clamp_non_negative(monthly_wage_cents) * 100L, 2175L)
 }
 
 ///|
 /// 小时工资（分）= 月工资 ÷ 21.75 ÷ 8，四舍五入到分。
 pub fn hourly_wage_cents(monthly_wage_cents : Int64) -> Int64 {
-  div_round(monthly_wage_cents, 174L)
+  div_round(clamp_non_negative(monthly_wage_cents), 174L)
 }
 
 ///|
@@ -554,16 +573,17 @@ pub fn overtime_pay(
   rest_day_minutes : Int32,
   holiday_minutes : Int32,
 ) -> OvertimeResult {
+  let wage = clamp_non_negative(monthly_wage_cents)
   let weekday = div_round(
-    monthly_wage_cents * weekday_minutes.to_int64(),
+    wage * clamp_non_negative_int(weekday_minutes).to_int64(),
     6960L,
   )
   let rest_day = div_round(
-    monthly_wage_cents * rest_day_minutes.to_int64(),
+    wage * clamp_non_negative_int(rest_day_minutes).to_int64(),
     5220L,
   )
   let holiday = div_round(
-    monthly_wage_cents * holiday_minutes.to_int64(),
+    wage * clamp_non_negative_int(holiday_minutes).to_int64(),
     3480L,
   )
   {
@@ -603,8 +623,10 @@ pub fn annual_leave_prorated(
   calendar_days_in_period : Int32,
   taken_days : Int32,
 ) -> Int32 {
-  let accrued = calendar_days_in_period * entitlement_days / 365
-  let remaining = accrued - taken_days
+  let accrued = clamp_non_negative_int(calendar_days_in_period) *
+    clamp_non_negative_int(entitlement_days) /
+    365
+  let remaining = accrued - clamp_non_negative_int(taken_days)
   if remaining < 0 {
     0
   } else {
@@ -631,10 +653,11 @@ pub fn unused_leave_pay(
   monthly_wage_cents : Int64,
   unused_days_x2 : Int32,
 ) -> UnusedLeaveResult {
-  let days_x2 = unused_days_x2.to_int64()
+  let wage = clamp_non_negative(monthly_wage_cents)
+  let days_x2 = clamp_non_negative_int(unused_days_x2).to_int64()
   {
-    total_cents: div_round(monthly_wage_cents * days_x2 * 2L, 29L),
-    additional_cents: div_round(monthly_wage_cents * days_x2 * 4L, 87L),
+    total_cents: div_round(wage * days_x2 * 2L, 29L),
+    additional_cents: div_round(wage * days_x2 * 4L, 87L),
   }
 }
 
@@ -651,11 +674,15 @@ pub fn probation_wage_floor(
   contract_wage_cents : Int64,
   local_minimum_wage_cents : Int64,
 ) -> Int64 {
-  let eighty_percent = div_round(contract_wage_cents * 80L, 100L)
-  if eighty_percent > local_minimum_wage_cents {
+  let eighty_percent = div_round(
+    clamp_non_negative(contract_wage_cents) * 80L,
+    100L,
+  )
+  let minimum = clamp_non_negative(local_minimum_wage_cents)
+  if eighty_percent > minimum {
     eighty_percent
   } else {
-    local_minimum_wage_cents
+    minimum
   }
 }
 
@@ -682,7 +709,8 @@ pub fn no_contract_double_wage(
   monthly_wage_cents : Int64,
   months_employed : Int32,
 ) -> Int64 {
-  monthly_wage_cents * no_contract_payable_months(months_employed).to_int64()
+  clamp_non_negative(monthly_wage_cents) *
+  no_contract_payable_months(months_employed).to_int64()
 }
 
 ///|
@@ -690,7 +718,7 @@ pub fn no_contract_double_wage(
 /// 十二个月平均工资的 30% 支付，且不低于劳动合同履行地最低工资标准
 /// （最低工资需调用方另行比较）。
 pub fn non_compete_monthly_floor(avg_monthly_cents : Int64) -> Int64 {
-  div_round(avg_monthly_cents * 30L, 100L)
+  div_round(clamp_non_negative(avg_monthly_cents) * 30L, 100L)
 }
 
 // ---------------------------------------------------------------------------
@@ -780,8 +808,14 @@ pub fn sick_leave_pay_floor(
   ratio_percent : Int64,
   local_minimum_wage_cents : Int64,
 ) -> Int64 {
-  let by_ratio = div_round(monthly_wage_cents * ratio_percent, 100L)
-  let floor = div_round(local_minimum_wage_cents * 80L, 100L)
+  let by_ratio = div_round(
+    clamp_non_negative(monthly_wage_cents) * clamp_non_negative(ratio_percent),
+    100L,
+  )
+  let floor = div_round(
+    clamp_non_negative(local_minimum_wage_cents) * 80L,
+    100L,
+  )
   if by_ratio > floor {
     by_ratio
   } else {
