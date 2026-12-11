@@ -898,3 +898,76 @@ pub fn maternity_pay(
     total_cents: allowance + top_up,
   }
 }
+
+// ---------------------------------------------------------------------------
+// 中文大写金额（财务票据场景）
+// ---------------------------------------------------------------------------
+
+///|
+/// 把分格式化为中文大写金额，如 1234567 分 ->
+/// `壹万贰仟叁佰肆拾伍元陆角柒分`，供解除协议、收据、工资条等
+/// 需要大写金额的财务场景使用，避免涂改。
+///
+/// 写法约定：整数部分按四位分级（万、亿、兆、京），连续的零只写
+/// 一个「零」，级末的零不写；角、分都为零时以「整」结尾，角为零
+/// 而分不为零时写「零」再写分。负数以「负」开头。
+pub fn format_yuan_uppercase(cents : Int64) -> String {
+  let digit_names = [
+    "零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖",
+  ]
+  let small_units = ["", "拾", "佰", "仟"]
+  let section_units = ["", "万", "亿", "兆", "京"]
+  let negative = cents < 0L
+  let abs_cents = if negative { -cents } else { cents }
+  let yuan = abs_cents / 100L
+  let jiao = (abs_cents % 100L / 10L).to_int()
+  let fen = (abs_cents % 10L).to_int()
+  let sb = StringBuilder()
+  if negative {
+    sb.write_string("负")
+  }
+  if yuan == 0L {
+    sb.write_string("零")
+  } else {
+    let digits = yuan.to_string().to_array()
+    let mut zero_pending = false
+    let mut section_nonzero = false
+    for i in 0..<digits.length() {
+      let pos = digits.length() - 1 - i
+      let digit = digits[i].to_int() - '0'.to_int()
+      if digit == 0 {
+        zero_pending = true
+      } else {
+        if zero_pending {
+          sb.write_string("零")
+          zero_pending = false
+        }
+        sb.write_string(digit_names[digit])
+        sb.write_string(small_units[pos % 4])
+        section_nonzero = true
+      }
+      if pos % 4 == 0 && pos > 0 {
+        if section_nonzero {
+          sb.write_string(section_units[pos / 4])
+        }
+        section_nonzero = false
+      }
+    }
+  }
+  sb.write_string("元")
+  if jiao == 0 && fen == 0 {
+    sb.write_string("整")
+  } else {
+    if jiao > 0 {
+      sb.write_string(digit_names[jiao] + "角")
+    } else {
+      sb.write_string("零")
+    }
+    if fen > 0 {
+      sb.write_string(digit_names[fen] + "分")
+    } else {
+      sb.write_string("整")
+    }
+  }
+  sb.to_string()
+}

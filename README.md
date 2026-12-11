@@ -92,6 +92,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 
 - `parse_date` / `Date::to_string` / `days_between` / `Date::add_days` / `Date::add_months`
 - `format_yuan(cents)` / `parse_yuan(s)`：分与元字符串互转，支持千分位、`¥` 前缀、负数。
+- `format_yuan_uppercase(cents)`：中文大写金额（如 `壹万贰仟叁佰肆拾伍元陆角柒分`），供解除协议、收据等财务场景使用。
 - `div_round(numerator, denominator)`：整数除法四舍五入。
 
 ## 设计约定

@@ -28,6 +28,8 @@ pub fn format_months_x2(Int32) -> String
 
 pub fn format_yuan(Int64) -> String
 
+pub fn format_yuan_uppercase(Int64) -> String
+
 pub fn hourly_wage_cents(Int64) -> Int64
 
 pub fn is_leap_year(Int32) -> Bool

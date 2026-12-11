@@ -339,3 +339,43 @@ test "maternity allowance and employer top-up" {
   assert_eq(no_top_up.top_up_cents, 0L)
   assert_eq(no_top_up.total_cents, 2940000L)
 }
+
+///|
+test "format yuan in Chinese uppercase" {
+  assert_eq(@moon_labor.format_yuan_uppercase(0L), "零元整")
+  assert_eq(@moon_labor.format_yuan_uppercase(100L), "壹元整")
+  assert_eq(@moon_labor.format_yuan_uppercase(1000L), "壹拾元整")
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(1234567L),
+    "壹万贰仟叁佰肆拾伍元陆角柒分",
+  )
+  // 角分写法：只有角、只有分
+  assert_eq(@moon_labor.format_yuan_uppercase(150L), "壹元伍角整")
+  assert_eq(@moon_labor.format_yuan_uppercase(105L), "壹元零伍分")
+  assert_eq(@moon_labor.format_yuan_uppercase(50L), "零元伍角整")
+  assert_eq(@moon_labor.format_yuan_uppercase(5L), "零元零伍分")
+  // 零的读法：级内连续零只写一个，级末零不写，跨级补零
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(1001000L),
+    "壹万零壹拾元整",
+  )
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(10100000L),
+    "壹拾万零壹仟元整",
+  )
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(100100000L),
+    "壹佰万零壹仟元整",
+  )
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(10001000000L),
+    "壹亿零壹万元整",
+  )
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(10000000100L),
+    "壹亿零壹元整",
+  )
+  // 经济补偿常见金额与负数
+  assert_eq(@moon_labor.format_yuan_uppercase(5000000L), "伍万元整")
+  assert_eq(@moon_labor.format_yuan_uppercase(-50000L), "负伍佰元整")
+}
