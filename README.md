@@ -1,6 +1,6 @@
 # MoonLabor — 中国劳动权益金额计算库
 
-纯 MoonBit 实现、零外部依赖的劳动权益金额测算库。覆盖《劳动合同法》下最常见的几笔钱：解除/终止劳动合同的经济补偿（N、N+1、2N）、加班费、带薪年休假天数与未休年假折算工资、试用期工资下限、未签书面劳动合同的二倍工资差额、竞业限制补偿下限。
+纯 MoonBit 实现、零外部依赖的劳动权益金额测算库。覆盖《劳动合同法》下最常见的几笔钱：解除/终止劳动合同的经济补偿（N、N+1、2N）、加班费、带薪年休假天数与未休年假折算工资、试用期工资下限、未签书面劳动合同的二倍工资差额、竞业限制补偿下限、产假与生育津贴。
 
 所有金额一律以「分」为单位用 `Int64` 表示，避免浮点误差；除法结果四舍五入到分。
 
@@ -74,6 +74,13 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `annual_leave_days(cumulative_service_months)`：累计工作满 1 年不满 10 年 5 天，满 10 年不满 20 年 10 天，满 20 年 15 天。
 - `annual_leave_prorated(entitlement, calendar_days, taken)`：入职/离职当年折算，（已过日历天数 ÷ 365）× 全年应休，不足 1 整天不享受。
 - `unused_leave_pay(monthly, unused_days_x2)`：未休年假按日工资 300% 支付，含正常工资；`additional_cents` 为另行支付的 200% 部分。
+
+### 产假与生育津贴（《女职工劳动保护特别规定》第七条、《社会保险法》第五十六条）
+
+- `maternity_leave_days(difficult_birth, extra_babies, local_extra_days)`：产假天数。正常 98 天，难产 +15 天，多胞胎每多 1 个婴儿 +15 天；各地延长产假（奖励假）天数由调用方以 `local_extra_days` 传入。
+- `miscarriage_leave_days(pregnancy_months)`：流产产假，怀孕未满 4 个月 15 天，满 4 个月 42 天。
+- `maternity_allowance_cents(employer_avg_monthly, leave_days)`：生育津贴 = 用人单位上年度职工月平均工资 ÷ 30 × 产假天数。
+- `maternity_pay(employer_avg_monthly, own_monthly_wage, leave_days)`：产假期间待遇，津贴低于本人工资标准时分开列示单位补足差额。
 
 ### 其他下限与差额
 

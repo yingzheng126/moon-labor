@@ -302,3 +302,40 @@ test "compensation months with partial month remainder" {
   let end3 = @moon_labor.parse_date("2023-02-28").unwrap()
   assert_eq(@moon_labor.compensation_months_x2(start2, end3), 6)
 }
+
+///|
+test "maternity leave days" {
+  // 正常产假 98 天；难产 +15；双胞胎 +15；难产且三胞胎 +15+30
+  assert_eq(@moon_labor.maternity_leave_days(false, 0, 0), 98)
+  assert_eq(@moon_labor.maternity_leave_days(true, 0, 0), 113)
+  assert_eq(@moon_labor.maternity_leave_days(false, 1, 0), 113)
+  assert_eq(@moon_labor.maternity_leave_days(true, 2, 0), 143)
+  // 地方延长产假由调用方传入，如延长 60 天
+  assert_eq(@moon_labor.maternity_leave_days(false, 0, 60), 158)
+  // 负数参数按 0 处理
+  assert_eq(@moon_labor.maternity_leave_days(false, -1, -30), 98)
+  // 流产产假：未满 4 个月 15 天，满 4 个月 42 天
+  assert_eq(@moon_labor.miscarriage_leave_days(3), 15)
+  assert_eq(@moon_labor.miscarriage_leave_days(4), 42)
+  assert_eq(@moon_labor.miscarriage_leave_days(0), 0)
+}
+
+///|
+test "maternity allowance and employer top-up" {
+  // 单位上年度月平均工资 9000 元，产假 98 天：
+  // 津贴 = 9000 ÷ 30 × 98 = 29400 元
+  assert_eq(@moon_labor.maternity_allowance_cents(900000L, 98), 2940000L)
+  assert_eq(@moon_labor.maternity_allowance_cents(0L, 98), 0L)
+  assert_eq(@moon_labor.maternity_allowance_cents(900000L, 0), 0L)
+  // 本人工资 12000 元高于津贴基数：应得 39200 元，单位补足 9800 元
+  let result = @moon_labor.maternity_pay(900000L, 1200000L, 98)
+  assert_eq(result.leave_days, 98)
+  assert_eq(result.allowance_cents, 2940000L)
+  assert_eq(result.wage_equivalent_cents, 3920000L)
+  assert_eq(result.top_up_cents, 980000L)
+  assert_eq(result.total_cents, 3920000L)
+  // 本人工资 8000 元低于津贴基数：不补足，合计即津贴
+  let no_top_up = @moon_labor.maternity_pay(900000L, 800000L, 98)
+  assert_eq(no_top_up.top_up_cents, 0L)
+  assert_eq(no_top_up.total_cents, 2940000L)
+}
