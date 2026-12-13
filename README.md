@@ -55,6 +55,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `service_months(start, end)`：工作年限折算的完整月数。`end` 为最后工作日（含当日）。
 - `compensation_months_x2(start, end)`：补偿月数 × 2（半个月为 1）。每满一年一个月；六个月以上不满一年按一年；不满六个月半个月。
 - `average_monthly_wage(wages)`：前十二个月平均工资；不满十二个月按实际月数平均。
+- `prorated_bonus_cents(bonus, period_months, months_in_window)` / `average_monthly_wage_with_bonus(wages, bonus, period_months, months_in_window)`：年终奖等期间性奖金按考核期落在前十二个月窗口内的比例分摊计入平均工资（《劳动合同法实施条例》第二十七条，平均工资包括奖金等货币性收入）。
 - `severance(start, end, avg, local_avg)`：经济补偿。平均工资高于本地区上年度职工月平均工资三倍时，按三倍支付且年限最高十二年（`local_avg` 传 0 表示不做封顶判断）。
 - `estimate_termination(kind, ...)`：按情形测算，`kind` 取值：
   - `Negotiated` 协商一致解除（用人单位提出）：N
@@ -74,6 +75,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `annual_leave_days(cumulative_service_months)`：累计工作满 1 年不满 10 年 5 天，满 10 年不满 20 年 10 天，满 20 年 15 天。
 - `annual_leave_prorated(entitlement, calendar_days, taken)`：入职/离职当年折算，（已过日历天数 ÷ 365）× 全年应休，不足 1 整天不享受。
 - `unused_leave_pay(monthly, unused_days_x2)`：未休年假按日工资 300% 支付，含正常工资；`additional_cents` 为另行支付的 200% 部分。
+- `annual_leave_balance(entitlement_x2, carried_in_x2, taken_x2, allow_carryover)` / `annual_leave_remaining_x2(...)`：年休假剩余与跨年结转（条例第五条，年休假可跨 1 个年度安排）；天数以半天为单位（×2），不允许结转时剩余天数列为当年到期、应折算工资。
 
 ### 产假与生育津贴（《女职工劳动保护特别规定》第七条、《社会保险法》第五十六条）
 
@@ -94,6 +96,75 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `format_yuan(cents)` / `parse_yuan(s)`：分与元字符串互转，支持千分位、`¥` 前缀、负数。
 - `format_yuan_uppercase(cents)`：中文大写金额（如 `壹万贰仟叁佰肆拾伍元陆角柒分`），供解除协议、收据等财务场景使用。
 - `div_round(numerator, denominator)`：整数除法四舍五入。
+
+## API 速查表
+
+金额参数与返回值均为分（`Int64`），天数带 `_x2` 后缀的以半天为 1 个单位。
+
+| 函数 | 用途 | 返回 |
+| --- | --- | --- |
+| `service_months(start, end)` | 工作年限完整月数 | `Int32` |
+| `compensation_months_x2(start, end)` | 经济补偿月数 ×2 | `Int32` |
+| `average_monthly_wage(wages)` | 前十二个月平均工资 | 分 |
+| `prorated_bonus_cents(bonus, period, in_window)` | 奖金分摊进窗口的份额 | 分 |
+| `average_monthly_wage_with_bonus(wages, bonus, period, in_window)` | 含奖金分摊的平均工资 | 分 |
+| `severance(start, end, avg, local_avg)` | 经济补偿（N） | `SeveranceResult` |
+| `estimate_termination(kind, start, end, avg, local_avg, last_wage)` | 按情形测算 N / N+1 / 2N | `TerminationEstimate` |
+| `render_termination_report(estimate, start, end, avg)` | Markdown 测算报告 | `String` |
+| `daily_wage_cents(monthly)` / `hourly_wage_cents(monthly)` | 日工资 / 小时工资 | 分 |
+| `overtime_pay(monthly, weekday_min, rest_min, holiday_min)` | 加班费三档 | `OvertimeResult` |
+| `annual_leave_days(service_months)` | 全年应休年假天数 | `Int32` |
+| `annual_leave_prorated(entitlement, calendar_days, taken)` | 入职/离职当年折算 | `Int32` |
+| `annual_leave_balance(ent_x2, carried_x2, taken_x2, allow_carryover)` | 剩余与跨年结转 | `AnnualLeaveBalance` |
+| `annual_leave_remaining_x2(ent_x2, carried_x2, taken_x2)` | 剩余年假（半天单位） | `Int32` |
+| `unused_leave_pay(monthly, unused_days_x2)` | 未休年假 300% 折算 | `UnusedLeaveResult` |
+| `probation_wage_floor(contract, local_minimum)` | 试用期工资下限 | 分 |
+| `no_contract_double_wage(monthly, months)` | 未签合同二倍工资差额 | 分 |
+| `non_compete_monthly_floor(avg)` | 竞业补偿月下限 | 分 |
+| `sick_leave_pay_floor(monthly, ratio_percent, local_minimum)` | 病假工资下限 | 分 |
+| `maternity_leave_days(difficult, extra_babies, local_extra)` | 产假天数 | `Int32` |
+| `miscarriage_leave_days(pregnancy_months)` | 流产产假天数 | `Int32` |
+| `maternity_pay(employer_avg, own_wage, leave_days)` | 产假津贴与单位补差 | `MaternityPayResult` |
+| `format_yuan(cents)` / `parse_yuan(s)` | 分与元字符串互转 | `String` / `Int64?` |
+| `format_yuan_uppercase(cents)` | 中文大写金额 | `String` |
+| `parse_date(s)` / `days_between(a, b)` | 日期解析与差 | `Date?` / `Int64` |
+
+## 更多示例
+
+年终奖只有半年落在前十二个月窗口内时，平均工资不能把整笔奖金都算进去：
+
+```moonbit
+let wages = [1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+             1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L]
+// 月薪 1 万元，年终奖 12 万元（考核期 12 个月，6 个月在窗口内）
+let avg = @labor.average_monthly_wage_with_bonus(wages, 12000000L, 12, 6)
+println(@labor.format_yuan(avg)) // "15,000.00"，不是整笔计入的 20,000.00
+```
+
+年休假跨年结转（天数以半天为单位，5 天传 10）：
+
+```moonbit
+// 应休 5 天、上年结转 2 天、已休 4 天，允许跨年安排
+let balance = @labor.annual_leave_balance(10, 4, 8, true)
+println(balance.remaining_x2) // 6，即剩余 3 天
+println(balance.carryover_x2) // 6，全部结转下一年
+// 若单位不允许结转，balance.expired_x2 为 6，应改用
+// unused_leave_pay(monthly, 6) 折算未休年假工资
+```
+
+加班费与产假津贴：
+
+```moonbit
+// 月薪 8700 元，工作日加班 10 小时、休息日 8 小时、法定节假日 8 小时
+let overtime = @labor.overtime_pay(870000L, 600, 480, 480)
+println(@labor.format_yuan(overtime.total_cents))
+// 产假 98 天 + 当地延长 60 天，单位上年度月平均工资 8000 元、本人月薪 12000 元
+let days = @labor.maternity_leave_days(false, 0, 60)
+let pay = @labor.maternity_pay(800000L, 1200000L, days)
+println(@labor.format_yuan(pay.allowance_cents)) // 生育津贴
+println(@labor.format_yuan(pay.top_up_cents))    // 单位补足差额
+```
+
 
 ## 设计约定
 
