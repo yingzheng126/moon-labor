@@ -6,9 +6,13 @@ import {
 }
 
 // Values
+pub fn annual_leave_balance(Int32, Int32, Int32, Bool) -> AnnualLeaveBalance
+
 pub fn annual_leave_days(Int32) -> Int32
 
 pub fn annual_leave_prorated(Int32, Int32, Int32) -> Int32
+
+pub fn annual_leave_remaining_x2(Int32, Int32, Int32) -> Int32
 
 pub fn average_monthly_wage(Array[Int64]) -> Int64
 
@@ -73,6 +77,16 @@ pub fn unused_leave_pay(Int64, Int32) -> UnusedLeaveResult
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct AnnualLeaveBalance {
+  entitlement_x2 : Int32
+  carried_in_x2 : Int32
+  taken_x2 : Int32
+  remaining_x2 : Int32
+  carryover_x2 : Int32
+  expired_x2 : Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Date {
   year : Int32

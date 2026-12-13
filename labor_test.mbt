@@ -493,3 +493,38 @@ test "year-end bonus proration into average wage" {
     0L,
   )
 }
+
+///|
+test "annual leave carryover across years" {
+  // 应休 5 天（10）、上年结转 2 天（4）、已休 4 天（8）：剩余 3 天（6）
+  let balance = @moon_labor.annual_leave_balance(10, 4, 8, true)
+  assert_eq(balance.remaining_x2, 6)
+  assert_eq(balance.carryover_x2, 6)
+  assert_eq(balance.expired_x2, 0)
+  // 不允许跨年：剩余 3 天当年到期，应折算工资而非结转
+  let no_carry = @moon_labor.annual_leave_balance(10, 4, 8, false)
+  assert_eq(no_carry.remaining_x2, 6)
+  assert_eq(no_carry.carryover_x2, 0)
+  assert_eq(no_carry.expired_x2, 6)
+  // 半天粒度：应休 5 天、已休 4.5 天，剩余半天
+  assert_eq(@moon_labor.annual_leave_remaining_x2(10, 0, 9), 1)
+  // 恰好休完：剩余 0，结转与作废都为 0
+  let exact = @moon_labor.annual_leave_balance(10, 4, 14, true)
+  assert_eq(exact.remaining_x2, 0)
+  assert_eq(exact.carryover_x2, 0)
+  // 已休超过可用（多休）：剩余钳制为 0，不倒扣下一年
+  assert_eq(@moon_labor.annual_leave_remaining_x2(10, 0, 16), 0)
+  // 负数输入按 0 处理
+  let negative = @moon_labor.annual_leave_balance(-10, -4, -8, true)
+  assert_eq(negative.remaining_x2, 0)
+  assert_eq(@moon_labor.annual_leave_remaining_x2(10, -4, -2), 10)
+  // 结转链：今年结转的 3 天成为明年的 carried_in，
+  // 明年应休 5 天、已休 8 天后恰好休完
+  let next_year = @moon_labor.annual_leave_balance(
+    10,
+    balance.carryover_x2,
+    16,
+    true,
+  )
+  assert_eq(next_year.remaining_x2, 0)
+}

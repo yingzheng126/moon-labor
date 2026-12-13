@@ -1069,3 +1069,78 @@ pub fn average_monthly_wage_with_bonus(
   )
   div_round(total, monthly_wages_cents.length().to_int64())
 }
+
+// ---------------------------------------------------------------------------
+// 年休假跨年结转（《职工带薪年休假条例》第五条）
+// ---------------------------------------------------------------------------
+
+///|
+/// 年休假结转测算结果，天数一律以半天为 1 个单位（×2），支持半天。
+#derive(Eq, Debug)
+pub(all) struct AnnualLeaveBalance {
+  /// 当年应休天数 ×2
+  entitlement_x2 : Int32
+  /// 上年结转到当年的天数 ×2
+  carried_in_x2 : Int32
+  /// 当年已休天数 ×2
+  taken_x2 : Int32
+  /// 当年剩余天数 ×2（最低为 0，已休超过可用时不产生负数）
+  remaining_x2 : Int32
+  /// 可结转到下一年的天数 ×2
+  carryover_x2 : Int32
+  /// 当年到期作废（或应折算工资）的天数 ×2
+  expired_x2 : Int32
+}
+
+///|
+/// 年休假剩余与跨年结转测算。
+///
+/// 年休假可以集中、分段或者跨 1 个年度安排。`allow_carryover` 表示
+/// 单位是否允许把当年剩余年休假跨年安排：
+/// - 允许时，剩余天数全部结转下一年（`carryover_x2`），无作废；
+/// - 不允许时，剩余天数当年到期（`expired_x2`），应按未休年休假
+///   折算工资，可用 `unused_leave_pay` 计算金额。
+///
+/// 三个天数参数均为半天单位（×2，如 5 天传 10、4.5 天传 9），
+/// 负数按 0 处理；已休超过「应休 + 结转」时剩余为 0，不倒扣下一年。
+pub fn annual_leave_balance(
+  entitlement_days_x2 : Int32,
+  carried_in_days_x2 : Int32,
+  taken_days_x2 : Int32,
+  allow_carryover : Bool,
+) -> AnnualLeaveBalance {
+  let entitlement = clamp_non_negative_int(entitlement_days_x2)
+  let carried_in = clamp_non_negative_int(carried_in_days_x2)
+  let taken = clamp_non_negative_int(taken_days_x2)
+  let available = entitlement + carried_in
+  let remaining = if taken >= available { 0 } else { available - taken }
+  {
+    entitlement_x2: entitlement,
+    carried_in_x2: carried_in,
+    taken_x2: taken,
+    remaining_x2: remaining,
+    carryover_x2: if allow_carryover {
+      remaining
+    } else {
+      0
+    },
+    expired_x2: if allow_carryover {
+      0
+    } else {
+      remaining
+    },
+  }
+}
+
+///|
+/// 当年剩余年休假天数（半天单位 ×2）= 应休 + 上年结转 − 已休，
+/// 最低为 0。只需剩余天数、不关心结转去向时用这个简版。
+pub fn annual_leave_remaining_x2(
+  entitlement_days_x2 : Int32,
+  carried_in_days_x2 : Int32,
+  taken_days_x2 : Int32,
+) -> Int32 {
+  annual_leave_balance(
+    entitlement_days_x2, carried_in_days_x2, taken_days_x2, true,
+  ).remaining_x2
+}
