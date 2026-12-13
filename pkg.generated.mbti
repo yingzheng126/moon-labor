@@ -12,6 +12,8 @@ pub fn annual_leave_prorated(Int32, Int32, Int32) -> Int32
 
 pub fn average_monthly_wage(Array[Int64]) -> Int64
 
+pub fn average_monthly_wage_with_bonus(Array[Int64], Int64, Int32, Int32) -> Int64
+
 pub fn compensation_months_x2(Date, Date) -> Int32
 
 pub fn daily_wage_cents(Int64) -> Int64
@@ -55,6 +57,8 @@ pub fn parse_date(String) -> Date?
 pub fn parse_yuan(String) -> Int64?
 
 pub fn probation_wage_floor(Int64, Int64) -> Int64
+
+pub fn prorated_bonus_cents(Int64, Int32, Int32) -> Int64
 
 pub fn render_termination_report(TerminationEstimate, Date, Date, Int64) -> String
 

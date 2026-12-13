@@ -453,3 +453,43 @@ test "boundary: negative inputs are clamped to zero" {
   assert_eq(@moon_labor.probation_wage_floor(-1000000L, -250000L), 0L)
   assert_eq(@moon_labor.sick_leave_pay_floor(-1000000L, 60L, -250000L), 0L)
 }
+
+///|
+test "year-end bonus proration into average wage" {
+  // 年终奖 12 万元、考核期 12 个月，整期落在窗口内：整笔计入
+  assert_eq(@moon_labor.prorated_bonus_cents(12000000L, 12, 12), 12000000L)
+  // 只有 6 个月落在窗口内：计入一半
+  assert_eq(@moon_labor.prorated_bonus_cents(12000000L, 12, 6), 6000000L)
+  // 窗口月数超过考核期：按考核期封顶，不会超额计入
+  assert_eq(@moon_labor.prorated_bonus_cents(12000000L, 12, 18), 12000000L)
+  // 季度奖考核期 3 个月、1 个月在窗口内：计入三分之一，四舍五入到分
+  assert_eq(@moon_labor.prorated_bonus_cents(100L, 3, 1), 33L)
+  assert_eq(@moon_labor.prorated_bonus_cents(101L, 2, 1), 51L)
+  // 边界：考核期非正、窗口为 0、负奖金都返回 0
+  assert_eq(@moon_labor.prorated_bonus_cents(12000000L, 0, 12), 0L)
+  assert_eq(@moon_labor.prorated_bonus_cents(12000000L, 12, 0), 0L)
+  assert_eq(@moon_labor.prorated_bonus_cents(-12000000L, 12, 12), 0L)
+  // 月薪 1 万元 × 12 + 年终奖 12 万元整笔计入：平均工资 2 万元
+  let wages = [
+    1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+    1000000L, 1000000L, 1000000L, 1000000L,
+  ]
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus(wages, 12000000L, 12, 12),
+    2000000L,
+  )
+  // 年终奖只有半年落在窗口内：(12 万 + 6 万) ÷ 12 = 1.5 万元
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus(wages, 12000000L, 12, 6),
+    1500000L,
+  )
+  // 无奖金时与 average_monthly_wage 一致；空数组返回 0
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus(wages, 0L, 12, 12),
+    @moon_labor.average_monthly_wage(wages),
+  )
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus([], 12000000L, 12, 12),
+    0L,
+  )
+}
