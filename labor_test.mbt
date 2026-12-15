@@ -681,3 +681,390 @@ test "format months x2 including negatives" {
   assert_eq(@moon_labor.format_months_x2(-7), "-3.5")
   assert_eq(@moon_labor.format_months_x2(-8), "-4")
 }
+
+///|
+test "date arithmetic across era, leap day and large offsets" {
+  // 跨公元元年：公元 1 年 1 月减 1 个月为公元 0 年 12 月，月份不越界
+  let jan_year_one = @moon_labor.parse_date("0001-01-15").unwrap()
+  assert_eq(jan_year_one.add_months(-1).to_string(), "0000-12-15")
+  assert_eq(jan_year_one.add_months(-13).to_string(), "-0001-12-15")
+  assert_eq(jan_year_one.add_months(12).to_string(), "0002-01-15")
+  // 跨元年加减天数：公元 1 年 1 月 1 日减 1 天为公元 0 年 12 月 31 日
+  let first_day = @moon_labor.parse_date("0001-01-01").unwrap()
+  assert_eq(first_day.add_days(-1).to_string(), "0000-12-31")
+  // 公元 0 年为闰年，减 366 天回到公元 0 年 1 月 1 日
+  assert_eq(first_day.add_days(-366).to_string(), "0000-01-01")
+  assert_eq(first_day.add_days(-1).add_days(1).to_string(), "0001-01-01")
+  // 闰年 2 月 29 日前后
+  let leap_day = @moon_labor.parse_date("2024-02-29").unwrap()
+  assert_eq(leap_day.add_days(1).to_string(), "2024-03-01")
+  assert_eq(leap_day.add_days(-1).to_string(), "2024-02-28")
+  assert_eq(leap_day.add_months(12).to_string(), "2025-02-28")
+  assert_eq(leap_day.add_months(48).to_string(), "2028-02-29")
+  assert_eq(
+    @moon_labor.parse_date("2024-03-01").unwrap().add_days(-1).to_string(),
+    "2024-02-29",
+  )
+  assert_eq(
+    @moon_labor.parse_date("2023-03-01").unwrap().add_days(-1).to_string(),
+    "2023-02-28",
+  )
+  // 大偏移常数时间换算：2020-01-01 加 3653 天为 2030-01-01
+  // （2020、2024、2028 三个闰年），反向减回
+  let start = @moon_labor.parse_date("2020-01-01").unwrap()
+  assert_eq(start.add_days(3653).to_string(), "2030-01-01")
+  assert_eq(start.add_days(3653).add_days(-3653).to_string(), "2020-01-01")
+  assert_eq(start.add_months(120).to_string(), "2030-01-01")
+  assert_eq(start.add_months(-120).to_string(), "2010-01-01")
+  // 日期差反向为负，跨闰日正确
+  assert_eq(
+    @moon_labor.days_between(
+      @moon_labor.parse_date("2024-03-01").unwrap(),
+      @moon_labor.parse_date("2024-02-01").unwrap(),
+    ),
+    -29L,
+  )
+  // 月末钳制不可逆是已记录的口径：1 月 31 日逐月加两次到 3 月 28 日
+  let jan31 = @moon_labor.parse_date("2023-01-31").unwrap()
+  assert_eq(jan31.add_months(1).add_months(1).to_string(), "2023-03-28")
+  assert_eq(jan31.add_months(2).to_string(), "2023-03-31")
+  // 非法日期字符串与非法结构体日期
+  assert_eq(@moon_labor.parse_date("0000-01-01"), None)
+  assert_eq(@moon_labor.parse_date("2023-02-29"), None)
+  assert_eq(@moon_labor.parse_date("2023-13-01"), None)
+  assert_eq(@moon_labor.parse_date("2023-00-10"), None)
+  assert_eq(@moon_labor.parse_date("2023-04-31"), None)
+  let invalid : @moon_labor.Date = { year: 2023, month: 2, day: 30, }
+  assert_eq(invalid.is_valid(), false)
+  assert_eq(@moon_labor.service_months(invalid, start), 0)
+  assert_eq(@moon_labor.compensation_months_x2(invalid, start), 0)
+  assert_eq(@moon_labor.service_months(start, invalid), 0)
+}
+
+///|
+test "parse yuan strict grouping, signs and overflow" {
+  assert_eq(@moon_labor.parse_yuan("1,234,567.89"), Some(123456789L))
+  assert_eq(@moon_labor.parse_yuan("¥-500"), Some(-50000L))
+  assert_eq(@moon_labor.parse_yuan("-¥500"), Some(-50000L))
+  assert_eq(@moon_labor.parse_yuan("+500"), Some(50000L))
+  assert_eq(@moon_labor.parse_yuan(".5"), Some(50L))
+  assert_eq(@moon_labor.parse_yuan(" 8000 "), Some(800000L))
+  assert_eq(@moon_labor.parse_yuan("0008000.50"), Some(800050L))
+  // 千分位分组不合法一律拒绝，不猜测用户意图
+  assert_eq(@moon_labor.parse_yuan("1,23"), None)
+  assert_eq(@moon_labor.parse_yuan(",100"), None)
+  assert_eq(@moon_labor.parse_yuan("100,"), None)
+  assert_eq(@moon_labor.parse_yuan("1,,000"), None)
+  assert_eq(@moon_labor.parse_yuan("1234,567"), None)
+  assert_eq(@moon_labor.parse_yuan("500."), None)
+  assert_eq(@moon_labor.parse_yuan("¥"), None)
+  assert_eq(@moon_labor.parse_yuan("-"), None)
+  assert_eq(@moon_labor.parse_yuan("--500"), None)
+  assert_eq(@moon_labor.parse_yuan("5 000"), None)
+  // 超出 Int64 分范围返回 None，不回绕成负数或小额
+  assert_eq(@moon_labor.parse_yuan("99999999999999999999"), None)
+  assert_eq(@moon_labor.parse_yuan("92233720368547758.08"), None)
+  assert_eq(@moon_labor.parse_yuan("-92233720368547758.09"), None)
+  // Int64 边界值可往返
+  assert_eq(
+    @moon_labor.parse_yuan("92233720368547758.07"),
+    Some(9223372036854775807L),
+  )
+  assert_eq(
+    @moon_labor.parse_yuan("-92233720368547758.08"),
+    Some(-9223372036854775807L - 1L),
+  )
+  assert_eq(
+    @moon_labor.format_yuan(-9223372036854775807L - 1L),
+    "-92,233,720,368,547,758.08",
+  )
+  assert_eq(
+    @moon_labor.parse_yuan(@moon_labor.format_yuan(-9223372036854775807L - 1L)),
+    Some(-9223372036854775807L - 1L),
+  )
+  assert_eq(
+    @moon_labor.parse_yuan(@moon_labor.format_yuan(9223372036854775807L)),
+    Some(9223372036854775807L),
+  )
+}
+
+///|
+test "div_round and money extremes never wrap negative" {
+  let max_cents = 9223372036854775807L
+  let min_cents = -9223372036854775807L - 1L
+  assert_eq(@moon_labor.div_round(max_cents, 2L), 4611686018427387904L)
+  assert_eq(@moon_labor.div_round(min_cents, 2L), -4611686018427387904L)
+  assert_eq(@moon_labor.div_round(min_cents, 1L), min_cents)
+  assert_eq(@moon_labor.div_round(1L, 2L), 1L)
+  assert_eq(@moon_labor.div_round(-1L, 2L), -1L)
+  assert_eq(@moon_labor.div_round(3L, 2L), 2L)
+  assert_eq(@moon_labor.div_round(-3L, 2L), -2L)
+  // 平均工资极值精确：每月都是上限，平均仍为上限
+  assert_eq(@moon_labor.average_monthly_wage([max_cents, max_cents]), max_cents)
+  assert_eq(
+    @moon_labor.average_monthly_wage([
+      max_cents, max_cents, max_cents, max_cents, max_cents, max_cents, max_cents,
+      max_cents, max_cents, max_cents, max_cents, max_cents,
+    ]),
+    max_cents,
+  )
+  // 应付金额极端输入饱和到上限，不回绕为负
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  assert_true(
+    @moon_labor.severance(start, end, max_cents, 0L).amount_cents > 0L,
+  )
+  assert_true(
+    @moon_labor.overtime_pay(max_cents, 480, 480, 480).total_cents > 0L,
+  )
+  assert_true(@moon_labor.unused_leave_pay(max_cents, 10).total_cents > 0L)
+  assert_true(@moon_labor.probation_wage_floor(max_cents, 0L) > 0L)
+  assert_true(@moon_labor.non_compete_monthly_floor(max_cents) > 0L)
+  assert_true(@moon_labor.no_contract_double_wage(max_cents, 12) > 0L)
+  assert_true(@moon_labor.maternity_allowance_cents(max_cents, 98) > 0L)
+  assert_true(@moon_labor.prorated_bonus_cents(max_cents, 12, 12) > 0L)
+  assert_true(@moon_labor.daily_wage_cents(max_cents) > 0L)
+  // 当地平均工资极值时三倍封顶计算不溢出、不误判封顶
+  let huge_local = @moon_labor.severance(start, end, 1000000L, max_cents)
+  assert_eq(huge_local.capped, false)
+  assert_eq(huge_local.amount_cents, 4000000L)
+  // 大写金额极值不溢出
+  assert_true(
+    @moon_labor.format_yuan_uppercase(min_cents).contains("负玖京"),
+  )
+  assert_true(@moon_labor.format_yuan_uppercase(max_cents).contains("玖京"))
+}
+
+///|
+test "annual leave carryover expires after one year" {
+  // 先休上年结转：应休 5 天（10）、结转 2 天（4）、只休 1 天（2），
+  // 结转还剩 1 天到期作废，应休 5 天全部可结转，剩余共 6 天
+  let balance = @moon_labor.annual_leave_balance(10, 4, 2, true)
+  assert_eq(balance.remaining_x2, 12)
+  assert_eq(balance.carryover_x2, 10)
+  assert_eq(balance.expired_x2, 2)
+  // 一天没休：结转 2 天全部到期，应休 5 天结转下一年
+  let untouched = @moon_labor.annual_leave_balance(10, 4, 0, true)
+  assert_eq(untouched.remaining_x2, 14)
+  assert_eq(untouched.carryover_x2, 10)
+  assert_eq(untouched.expired_x2, 4)
+  // 休满结转再休应休：应休 5 天、结转 2 天、已休 4 天，
+  // 结转休完、应休剩 3 天全部结转，无到期
+  let fifo = @moon_labor.annual_leave_balance(10, 4, 8, true)
+  assert_eq(fifo.carryover_x2, 6)
+  assert_eq(fifo.expired_x2, 0)
+  // 不允许结转时全部剩余到期
+  let no_carry = @moon_labor.annual_leave_balance(10, 4, 2, false)
+  assert_eq(no_carry.carryover_x2, 0)
+  assert_eq(no_carry.expired_x2, 12)
+  // 结转链不能无限续转：今年结转的应休明年成为 carried_in，
+  // 明年没休则到期，而不是再结转到下下年
+  let next_year = @moon_labor.annual_leave_balance(
+    10,
+    balance.carryover_x2,
+    0,
+    true,
+  )
+  assert_eq(next_year.expired_x2, 10)
+  assert_eq(next_year.carryover_x2, 10)
+  // 天数极值不回绕为负
+  let huge = @moon_labor.annual_leave_balance(2147483647, 2147483647, 0, true)
+  assert_true(huge.remaining_x2 > 0)
+  assert_true(huge.carryover_x2 > 0)
+  assert_eq(@moon_labor.annual_leave_prorated(2147483647, 365, 0), 2147483647)
+}
+
+///|
+test "capped report shows capped base and months" {
+  let start = @moon_labor.parse_date("2005-01-01").unwrap()
+  let end = @moon_labor.parse_date("2025-12-31").unwrap()
+  // 平均工资 60000 元、当地平均 10000 元：基数封顶 30000 元、年限 12 年
+  let estimate = @moon_labor.estimate_termination(
+    Negotiated,
+    start,
+    end,
+    6000000L,
+    1000000L,
+    0L,
+  )
+  assert_eq(estimate.capped, true)
+  assert_eq(estimate.base_cents, 3000000L)
+  assert_eq(estimate.months_x2, 24)
+  let report = @moon_labor.render_termination_report(
+    estimate, start, end, 6000000L,
+  )
+  assert_true(report.contains("封顶后基数 30,000.00"))
+  assert_true(report.contains("补偿月数：12 个月"))
+  assert_true(report.contains("360,000.00"))
+  // 未封顶报告展示实际基数
+  let start2 = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end2 = @moon_labor.parse_date("2023-08-31").unwrap()
+  let normal = @moon_labor.estimate_termination(
+    Negotiated,
+    start2,
+    end2,
+    1000000L,
+    0L,
+    0L,
+  )
+  assert_eq(normal.base_cents, 1000000L)
+  let normal_report = @moon_labor.render_termination_report(
+    normal, start2, end2, 1000000L,
+  )
+  assert_true(normal_report.contains("测算基数：10,000.00"))
+  assert_true(normal_report.contains("补偿月数：4 个月"))
+  // 违法解除报告展示赔偿金月数 2N
+  let unlawful = @moon_labor.estimate_termination(
+    Unlawful,
+    start2,
+    end2,
+    1000000L,
+    0L,
+    0L,
+  )
+  let unlawful_report = @moon_labor.render_termination_report(
+    unlawful, start2, end2, 1000000L,
+  )
+  assert_true(unlawful_report.contains("赔偿金月数：8 个月（2N）"))
+  assert_true(unlawful_report.contains("违法解除赔偿金"))
+  // 工资为 0 时金额行也列示，便于审计
+  let zero = @moon_labor.estimate_termination(
+    Negotiated,
+    start2,
+    end2,
+    0L,
+    0L,
+    0L,
+  )
+  let zero_report = @moon_labor.render_termination_report(
+    zero, start2, end2, 0L,
+  )
+  assert_true(zero_report.contains("| 经济补偿 | 0.00 |"))
+  // 日期逆序附核对提醒
+  let reversed = @moon_labor.estimate_termination(
+    Negotiated,
+    end2,
+    start2,
+    1000000L,
+    0L,
+    0L,
+  )
+  let reversed_report = @moon_labor.render_termination_report(
+    reversed, end2, start2, 1000000L,
+  )
+  assert_true(reversed_report.contains("请核对日期"))
+  assert_eq(reversed.total_cents, 0L)
+}
+
+///|
+test "more illegal and extreme inputs" {
+  // 病假比例超过 100% 按 100% 封顶，下限不超过本人工资
+  assert_eq(@moon_labor.sick_leave_pay_floor(1000000L, 200L, 250000L), 1000000L)
+  assert_eq(@moon_labor.sick_leave_pay_floor(1000000L, 100L, 250000L), 1000000L)
+  // 产假天数极端参数不回绕
+  assert_true(
+    @moon_labor.maternity_leave_days(true, 2147483647, 2147483647) > 98,
+  )
+  assert_eq(@moon_labor.miscarriage_leave_days(-3), 0)
+  assert_eq(@moon_labor.miscarriage_leave_days(100), 42)
+  // 未签合同月数极端负数不溢出
+  assert_eq(@moon_labor.no_contract_payable_months(-2147483647 - 1), 0)
+  assert_eq(@moon_labor.format_months_x2(-2147483647 - 1), "-1073741824")
+  // 年休假天数极端工龄与负工龄
+  assert_eq(@moon_labor.annual_leave_days(2147483647), 15)
+  assert_eq(@moon_labor.annual_leave_days(-2147483647 - 1), 0)
+  // 加班分钟极值不回绕为负
+  assert_true(
+    @moon_labor.overtime_pay(870000L, 2147483647, 0, 0).weekday_cents > 0L,
+  )
+  // 空数组与全负数组平均工资为 0
+  assert_eq(@moon_labor.average_monthly_wage([]), 0L)
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus([], 1000000L, 12, 12),
+    0L,
+  )
+}
+
+///|
+test "month-end service period and odd-cent rounding" {
+  // 月末入职的期间计算：8 月 31 日入职、次年 2 月 27 日为最后工作日，
+  // 六个月期间在 2 月末到期，完整月数按 6 个月计，补偿按一年计
+  let aug31 = @moon_labor.parse_date("2020-08-31").unwrap()
+  let feb27 = @moon_labor.parse_date("2021-02-27").unwrap()
+  assert_eq(@moon_labor.service_months(aug31, feb27), 6)
+  assert_eq(@moon_labor.compensation_months_x2(aug31, feb27), 2)
+  // 2 月 29 日入职、次年 2 月 27 日离职：满一年期间在 2 月末到期
+  let leap_start = @moon_labor.parse_date("2024-02-29").unwrap()
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      leap_start,
+      @moon_labor.parse_date("2025-02-27").unwrap(),
+    ),
+    2,
+  )
+  // 差一天满一年仍是十一个月零头，按六个月以上不满一年计一年
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      leap_start,
+      @moon_labor.parse_date("2025-02-26").unwrap(),
+    ),
+    2,
+  )
+  // 不满六个月差一天：半个月
+  assert_eq(
+    @moon_labor.compensation_months_x2(
+      leap_start,
+      @moon_labor.parse_date("2024-08-27").unwrap(),
+    ),
+    1,
+  )
+  // 奇数分四舍五入：基数 100.01 元、半个月补偿 = 50.005 元 -> 50.01 元
+  let day = @moon_labor.parse_date("2026-12-11").unwrap()
+  assert_eq(@moon_labor.severance(day, day, 10001L, 0L).amount_cents, 5001L)
+  // 加班费逐档手算：月工资 1000 元，每档 1 分钟
+  let overtime = @moon_labor.overtime_pay(100000L, 1, 1, 1)
+  assert_eq(overtime.weekday_cents, 14L)
+  assert_eq(overtime.rest_day_cents, 19L)
+  assert_eq(overtime.holiday_cents, 29L)
+  // 未休年假半天手算：月工资 1000 元
+  let leave = @moon_labor.unused_leave_pay(100000L, 1)
+  assert_eq(leave.total_cents, 6897L)
+  assert_eq(leave.additional_cents, 4598L)
+  assert_eq(@moon_labor.daily_wage_cents(100000L), 4598L)
+  assert_eq(@moon_labor.hourly_wage_cents(100000L), 575L)
+  assert_eq(@moon_labor.probation_wage_floor(99999L, 0L), 79999L)
+  assert_eq(@moon_labor.non_compete_monthly_floor(99999L), 30000L)
+  assert_eq(@moon_labor.maternity_allowance_cents(100000L, 98), 326667L)
+}
+
+///|
+test "uppercase across sections and round trips" {
+  assert_eq(@moon_labor.format_yuan_uppercase(10000000000L), "壹亿元整")
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(10010010000L),
+    "壹亿零壹拾万零壹佰元整",
+  )
+  assert_eq(@moon_labor.format_yuan_uppercase(100000000000L), "壹拾亿元整")
+  assert_eq(@moon_labor.format_yuan_uppercase(100000000000000L), "壹兆元整")
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(10101010101L),
+    "壹亿零壹佰零壹万零壹佰零壹元零壹分",
+  )
+  assert_eq(
+    @moon_labor.format_yuan_uppercase(1000000000000000000L),
+    "壹京元整",
+  )
+  // 日期加减往返与天数差互逆
+  let base = @moon_labor.parse_date("2023-06-15").unwrap()
+  for n in [0, 1, 30, 365, 366, 3653, -1, -365, -3653] {
+    assert_eq(base.add_days(n).add_days(-n).to_string(), "2023-06-15")
+    assert_eq(@moon_labor.days_between(base, base.add_days(n)), n.to_int64())
+  }
+  // 金额格式化与解析往返
+  for cents in [0L, 1L, 99L, 100L, 123456789L, -1L, -123456789L] {
+    assert_eq(
+      @moon_labor.parse_yuan(@moon_labor.format_yuan(cents)),
+      Some(cents),
+    )
+  }
+}

@@ -128,6 +128,7 @@ pub(all) struct SeveranceResult {
 pub(all) struct TerminationEstimate {
   kind : TerminationKind
   months_x2 : Int32
+  base_cents : Int64
   capped : Bool
   compensation_cents : Int64
   notice_pay_cents : Int64

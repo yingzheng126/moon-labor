@@ -26,8 +26,10 @@ moon run cmd/main  # 运行示例：三种解除情形测算 + 加班费 + 未�
 
 - 情形：无过失性辞退未提前通知（N+1）
 - 入职日期：2020-03-01，最后工作日：2023-08-31
-- 工作年限：4 个月补偿基数（完整月数 42 个月）
+- 工作年限完整月数：42 个月
+- 补偿月数：4 个月
 - 前十二个月平均工资：10,000.00 元
+- 测算基数：10,000.00 元/月
 
 | 项目 | 金额（元） |
 | --- | ---: |
@@ -83,7 +85,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `annual_leave_days(cumulative_service_months)`：累计工作满 1 年不满 10 年 5 天，满 10 年不满 20 年 10 天，满 20 年 15 天。
 - `annual_leave_prorated(entitlement, calendar_days, taken)`：入职/离职当年折算，（已过日历天数 ÷ 365）× 全年应休，不足 1 整天不享受；日历天数按 365 封顶，折算不超过全年应休。
 - `unused_leave_pay(monthly, unused_days_x2)`：未休年假按日工资 300% 支付，含正常工资；`additional_cents` 为另行支付的 200% 部分。
-- `annual_leave_balance(entitlement_x2, carried_in_x2, taken_x2, allow_carryover)` / `annual_leave_remaining_x2(...)`：年休假剩余与跨年结转（条例第五条，年休假可跨 1 个年度安排）；天数以半天为单位（×2），不允许结转时剩余天数列为当年到期、应折算工资。
+- `annual_leave_balance(entitlement_x2, carried_in_x2, taken_x2, allow_carryover)` / `annual_leave_remaining_x2(...)`：年休假剩余与跨年结转（条例第五条，年休假可跨 1 个年度安排）；天数以半天为单位（×2）。已休天数先抵扣上年结转（先到期先休），上年结转当年未休完的部分到期作废、不能再结转到下下年，只有当年应休剩余可结转；到期部分应按未休年休假折算工资。不允许结转时全部剩余当年到期。
 
 ### 产假与生育津贴（《女职工劳动保护特别规定》第七条、《社会保险法》第五十六条）
 
@@ -97,12 +99,12 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `probation_wage_floor(contract_wage, local_minimum_wage)`：试用期工资不低于约定工资 80% 且不低于当地最低工资。
 - `no_contract_payable_months(months)` / `no_contract_double_wage(wage, months)`：未签书面劳动合同二倍工资差额，自用工满一个月起算，最多 11 个月。
 - `non_compete_monthly_floor(avg)`：竞业限制补偿未约定时按平均工资 30% 的月下限（还需与当地最低工资比较）。
-- `sick_leave_pay_floor(monthly, ratio_percent, local_minimum)`：病假工资下限。支付比例由各地规定（常见 60%–100%），以百分比传入；同时不得低于当地最低工资标准的 80%，取两者较高者。
+- `sick_leave_pay_floor(monthly, ratio_percent, local_minimum)`：病假工资下限。支付比例由各地规定（常见 60%–100%），以百分比传入，超过 100% 按 100% 封顶；同时不得低于当地最低工资标准的 80%，取两者较高者。
 
 ### 日期与金额工具
 
 - `parse_date` / `Date::to_string` / `days_between` / `Date::add_days` / `Date::add_months`
-- `format_yuan(cents)` / `parse_yuan(s)`：分与元字符串互转，支持千分位、`¥` 前缀、负数。
+- `format_yuan(cents)` / `parse_yuan(s)`：分与元字符串互转，支持千分位、`¥` 前缀、负数；`parse_yuan` 要求千分位按三位一组正确分组，超出 Int64 分范围返回 `None` 不回绕。
 - `format_yuan_uppercase(cents)`：中文大写金额（如 `壹万贰仟叁佰肆拾伍元陆角柒分`），供解除协议、收据等财务场景使用。
 - `div_round(numerator, denominator)`：整数除法四舍五入。
 
@@ -157,11 +159,16 @@ println(@labor.format_yuan(avg)) // "15,000.00"，不是整笔计入的 20,000.0
 
 ```moonbit
 // 应休 5 天、上年结转 2 天、已休 4 天，允许跨年安排
+// 已休先抵扣上年结转，剩余 3 天都是当年应休，可全部结转
 let balance = @labor.annual_leave_balance(10, 4, 8, true)
 println(balance.remaining_x2) // 6，即剩余 3 天
 println(balance.carryover_x2) // 6，全部结转下一年
-// 若单位不允许结转，balance.expired_x2 为 6，应改用
-// unused_leave_pay(monthly, 6) 折算未休年假工资
+println(balance.expired_x2)   // 0
+// 若只休 1 天：上年结转还剩 1 天到期作废（expired_x2 为 2），
+// 当年应休 5 天结转（carryover_x2 为 10），到期部分应折算工资
+let partial = @labor.annual_leave_balance(10, 4, 2, true)
+println(partial.expired_x2)   // 2
+println(partial.carryover_x2) // 10
 ```
 
 加班费与产假津贴：
@@ -181,7 +188,7 @@ println(@labor.format_yuan(pay.top_up_cents))    // 单位补足差额
 ## 设计约定
 
 - **金额用分、时长用分钟、天数用半天单位**：全程整数运算，结果可复现、可审计。
-- **边界输入钳制**：工资、天数、分钟数等负数输入统一按 0 处理，不会算出负的应付金额（平均工资里的单个负工资、代通知金同样钳制）；入职当天离职按不满六个月计半个月补偿，超长工龄在三倍封顶时年限最高十二年；平均工资传入超过十二个月只取最近十二个月，年休假折算的日历天数按 365 封顶。以上每条都有对应边界测试。
+- **边界输入钳制**：工资、天数、分钟数等负数输入统一按 0 处理，不会算出负的应付金额（平均工资里的单个负工资、代通知金同样钳制）；入职当天离职按不满六个月计半个月补偿，超长工龄在三倍封顶时年限最高十二年；平均工资传入超过十二个月只取最近十二个月，年休假折算的日历天数按 365 封顶，病假支付比例按 100% 封顶。极端大额输入下金额乘加饱和到 Int64 上限、不回绕为负，平均工资用商余分解保持精确；日期加减跨公元元年、跨闰日均按公历推算，非法日期（如 2 月 30 日）的工龄与补偿为 0。以上每条都有对应边界测试。
 - **地方参数外置**：最低工资、当地平均工资由调用方传入，库内不硬编码任何城市数据。
 - **分项列示**：测算结果把经济补偿、代通知金、赔偿金分开返回，便于核对而不是只给一个总数。
 
@@ -191,6 +198,8 @@ println(@labor.format_yuan(pay.top_up_cents))    // 单位补足差额
 - 不判断解除情形本身是否合法（如是否构成违法解除），只按给定情形测算金额。
 - 未签劳动合同二倍工资按固定月工资测算；各月工资不同时应逐月计算相加。
 - 年休假折算按实施办法的 365 天公式；各地执行口径如有差异，以当地规定为准。
+- 年休假结转按「先休上年结转」的抵扣顺序测算；单位内部规定不同抵扣顺序时，结果需按其规定调整。
+- 金额极端大到超出 Int64 分表示范围时饱和到上限，不再精确；正常工资量级不受影响。
 
 ## English summary
 

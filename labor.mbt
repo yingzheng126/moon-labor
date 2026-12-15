@@ -91,25 +91,34 @@ pub fn parse_date(s : String) -> Date? {
 
 ///|
 fn pad2(n : Int32) -> String {
-  if n < 10 {
-    "0" + n.to_string()
+  let value = n.to_int64()
+  let abs_value = if value < 0L { -value } else { value }
+  let body = if abs_value < 10L {
+    "0" + abs_value.to_string()
   } else {
-    n.to_string()
+    abs_value.to_string()
+  }
+  if value < 0L {
+    "-" + body
+  } else {
+    body
   }
 }
 
 ///|
-/// 格式化为 `YYYY-MM-DD`。
+/// 格式化为 `YYYY-MM-DD`。年份不足四位时补零；年份为负时带负号
+/// （如 `-0001-12-31`），月份/日非法时也按带符号的补零形式输出，
+/// 不会拼出 `00-5` 这类残缺字符串。注意 `parse_date` 只接受
+/// 正年份的合法日期，负年份字符串不能反向解析。
 pub fn Date::to_string(self : Date) -> String {
-  let y = self.year.to_string()
-  let year_str = if self.year < 1000 {
-    let mut padded = y
-    while padded.length() < 4 {
-      padded = "0" + padded
-    }
-    padded
-  } else {
-    y
+  let year_value = self.year.to_int64()
+  let abs_year = if year_value < 0L { -year_value } else { year_value }
+  let mut year_str = abs_year.to_string()
+  while year_str.length() < 4 {
+    year_str = "0" + year_str
+  }
+  if year_value < 0L {
+    year_str = "-" + year_str
   }
   year_str + "-" + pad2(self.month) + "-" + pad2(self.day)
 }
@@ -141,59 +150,106 @@ pub fn Date::compare(self : Date, other : Date) -> Int32 {
 }
 
 ///|
-/// 距公元 1 年 1 月 1 日的天数序号（该日为 0），用于日期差计算。
-fn day_number(d : Date) -> Int64 {
-  let y = (d.year - 1).to_int64()
-  let mut days = y * 365L + y / 4L - y / 100L + y / 400L
-  let mut m = 1
-  while m < d.month {
-    days += days_in_month(d.year, m).to_int64()
-    m += 1
+/// 向下取整除法（除数须为正）。MoonBit 的 `/` 向零截断，
+/// 负数时与向下取整相差 1，跨公元元年的日期换算必须用这个。
+fn floor_div(a : Int64, b : Int64) -> Int64 {
+  let q = a / b
+  if a % b != 0L && a < 0L {
+    q - 1L
+  } else {
+    q
   }
-  days + (d.day - 1).to_int64()
 }
 
 ///|
-/// 从 start 到 end 的天数差（end - start）；同一天为 0。
+/// 把 Int64 年份钳制到 Int32 可表示范围，避免极端输入回绕。
+fn clamp_year(year : Int64) -> Int32 {
+  if year > 2147483647L {
+    2147483647
+  } else if year < -2147483648L {
+    -2147483647 - 1
+  } else {
+    year.to_int()
+  }
+}
+
+///|
+/// 距公元 1 年 1 月 1 日的天数序号（该日为 0），用于日期差计算。
+/// 月份超出 1-12 时按年月归一化（如 13 月视为下一年 1 月），
+/// 日超出当月天数时顺延到下月，与 `add_days` 的归一化口径一致；
+/// 年份为 0 或负数时按天文纪年（有公元 0 年）推算，保证
+/// 跨元年加减天数/月份前后一致。
+fn day_number(d : Date) -> Int64 {
+  let total_months = d.year.to_int64() * 12L + (d.month.to_int64() - 1L)
+  let year = floor_div(total_months, 12L)
+  let month = (total_months - year * 12L + 1L).to_int()
+  let y = year - 1L
+  let mut days = y * 365L +
+    floor_div(y, 4L) -
+    floor_div(y, 100L) +
+    floor_div(y, 400L)
+  let mut m = 1
+  while m < month {
+    days += days_in_month(clamp_year(year), m).to_int64()
+    m += 1
+  }
+  days + (d.day.to_int64() - 1L)
+}
+
+///|
+/// 从 start 到 end 的天数差（end - start）；同一天为 0，
+/// end 早于 start 时为负数。
 pub fn days_between(start : Date, end : Date) -> Int64 {
   day_number(end) - day_number(start)
 }
 
 ///|
-/// 日期加 n 天（n 可为负）。
+/// 天数序号换算回日期（`day_number` 的逆运算），
+/// 用 400 年周期（146097 天）做常数时间换算，
+/// 加减任意天数都不会逐月循环。
+fn date_from_day_number(z : Int64) -> Date {
+  // 改以公元 0 年 3 月 1 日为原点，闰日落在周期末尾便于整除
+  let shifted = z + 306L
+  let era = floor_div(shifted, 146097L)
+  let doe = shifted - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let day = doy - (153L * mp + 2L) / 5L + 1L
+  let month = if mp < 10L { mp + 3L } else { mp - 9L }
+  let year = yoe + era * 400L + (if month <= 2L { 1L } else { 0L })
+  { year: clamp_year(year), month: month.to_int(), day: day.to_int(), }
+}
+
+///|
+/// 日期加 n 天（n 可为负）。跨年、跨闰年 2 月 29 日均按公历推算；
+/// 结果早于公元 1 年时年份为 0 或负数（天文纪年），
+/// 此时 `is_valid` 为 false，但加减运算本身前后一致。
 pub fn Date::add_days(self : Date, n : Int32) -> Date {
-  let mut year = self.year
-  let mut month = self.month
-  let mut day = self.day + n
-  while day > days_in_month(year, month) {
-    day -= days_in_month(year, month)
-    month += 1
-    if month > 12 {
-      month = 1
-      year += 1
-    }
-  }
-  while day < 1 {
-    month -= 1
-    if month < 1 {
-      month = 12
-      year -= 1
-    }
-    day += days_in_month(year, month)
-  }
-  { year, month, day, }
+  date_from_day_number(day_number(self) + n.to_int64())
 }
 
 ///|
 /// 日期加 n 个月；目标月没有对应日时取当月最后一天（如 1 月 31 日加
-/// 1 个月为 2 月 28/29 日）。n 可为负。
+/// 1 个月为 2 月 28/29 日）。n 可为负，跨公元元年时月份始终落在
+/// 1-12（如公元 1 年 1 月减 1 个月为公元 0 年 12 月）。
+/// 注意月末钳制使加法不可逆：1 月 31 日加 1 个月再加 1 个月
+/// 得到 3 月 28 日而非 3 月 31 日。
 pub fn Date::add_months(self : Date, n : Int32) -> Date {
-  let total = self.year * 12 + (self.month - 1) + n
-  let year = total / 12
-  let month = total % 12 + 1
-  let max_day = days_in_month(year, month)
-  let day = if self.day > max_day { max_day } else { self.day }
-  { year, month, day, }
+  let total = self.year.to_int64() * 12L +
+    (self.month.to_int64() - 1L) +
+    n.to_int64()
+  let year = floor_div(total, 12L)
+  let month = (total - year * 12L + 1L).to_int()
+  let max_day = days_in_month(clamp_year(year), month)
+  let day = if self.day > max_day {
+    max_day
+  } else if self.day < 1 {
+    1
+  } else {
+    self.day
+  }
+  { year: clamp_year(year), month, day, }
 }
 
 // ---------------------------------------------------------------------------
@@ -201,16 +257,53 @@ pub fn Date::add_months(self : Date, n : Int32) -> Date {
 // ---------------------------------------------------------------------------
 
 ///|
-/// 整数除法四舍五入（除数须为正）：结果向最近的整数取整，恰为一半时
-/// 向远离零的方向取整。
+/// 整数除法四舍五入（除数须为正，除数非正时返回 0）：
+/// 结果向最近的整数取整，恰为一半时向远离零的方向取整。
+/// 用商和余数实现，分子取 Int64 极值时也不会溢出回绕。
 pub fn div_round(numerator : Int64, denominator : Int64) -> Int64 {
   if denominator <= 0L {
     return 0L
   }
-  if numerator >= 0L {
-    (numerator * 2L + denominator) / (denominator * 2L)
+  let quotient = numerator / denominator
+  let remainder = numerator % denominator
+  let abs_remainder = if remainder < 0L { -remainder } else { remainder }
+  // abs_remainder < denominator，比较 2*abs_remainder 与 denominator
+  // 改写为 abs_remainder >= denominator - abs_remainder 防溢出
+  if abs_remainder >= denominator - abs_remainder {
+    if numerator < 0L {
+      quotient - 1L
+    } else {
+      quotient + 1L
+    }
   } else {
-    -div_round(-numerator, denominator)
+    quotient
+  }
+}
+
+///|
+/// 非负 Int64 饱和乘法：结果超过 Int64 上限时钳制到上限，
+/// 而不是回绕成负数。金额测算的乘数都先钳制为非负，
+/// 极端大额输入下应付金额饱和、不为负。
+fn mul_sat_non_negative(a : Int64, b : Int64) -> Int64 {
+  if a <= 0L || b <= 0L {
+    return 0L
+  }
+  if a > 9223372036854775807L / b {
+    9223372036854775807L
+  } else {
+    a * b
+  }
+}
+
+///|
+/// 非负 Int64 饱和加法，口径同 `mul_sat_non_negative`。
+fn add_sat_non_negative(a : Int64, b : Int64) -> Int64 {
+  let x = if a < 0L { 0L } else { a }
+  let y = if b < 0L { 0L } else { b }
+  if x > 9223372036854775807L - y {
+    9223372036854775807L
+  } else {
+    x + y
   }
 }
 
@@ -238,9 +331,9 @@ fn clamp_non_negative_int(value : Int32) -> Int32 {
 /// 把分格式化为元字符串，带千分位和两位小数，如 `12,345.67`、`-500.00`。
 pub fn format_yuan(cents : Int64) -> String {
   let negative = cents < 0L
-  let abs_cents = if negative { -cents } else { cents }
-  let yuan = abs_cents / 100L
-  let frac = abs_cents % 100L
+  // 分别对元和分取绝对值，避免 cents 为 Int64 最小值时取负溢出
+  let yuan = if negative { -(cents / 100L) } else { cents / 100L }
+  let frac = if negative { -(cents % 100L) } else { cents % 100L }
   let digits = yuan.to_string().to_array()
   let sb = StringBuilder()
   if negative {
@@ -261,9 +354,12 @@ pub fn format_yuan(cents : Int64) -> String {
 }
 
 ///|
-/// 解析元金额字符串为分。接受可选的 `¥`/`￥` 前缀、千分位逗号、
-/// 负号和最多两位小数，如 `¥12,345.67`、`8000`、`-500.5`。
-/// 格式不合法时返回 None。
+/// 解析元金额字符串为分。接受可选的正负号与 `¥`/`￥` 前缀
+/// （符号可在货币符号前或后，如 `-¥500`、`¥-500`）、千分位逗号
+/// 和最多两位小数，如 `¥12,345.67`、`8000`、`-500.5`、`.5`；
+/// 首尾空格/制表符忽略。千分位逗号必须按三位一组正确分组
+/// （`1,23`、`,100`、`100,` 都不合法）；金额超出 Int64 分
+/// 可表示范围时返回 None，不回绕。格式不合法时返回 None。
 pub fn parse_yuan(s : String) -> Int64? {
   let chars = s.to_array()
   let mut i = 0
@@ -271,30 +367,59 @@ pub fn parse_yuan(s : String) -> Int64? {
     i += 1
   }
   let mut negative = false
-  if i < chars.length() && chars[i] == '-' {
-    negative = true
+  let mut seen_sign = false
+  if i < chars.length() && (chars[i] == '-' || chars[i] == '+') {
+    negative = chars[i] == '-'
+    seen_sign = true
     i += 1
   }
   if i < chars.length() && (chars[i] == '¥' || chars[i] == '￥') {
     i += 1
+    if !seen_sign && i < chars.length() && (chars[i] == '-' || chars[i] == '+') {
+      negative = chars[i] == '-'
+      i += 1
+    }
   }
+  // 整数部分：数字与千分位逗号，逗号分组必须合法，元数不得溢出
   let mut yuan : Int64 = 0L
   let mut seen_digit = false
+  let mut seen_comma = false
+  let mut group_len = 0
+  let mut first_group = true
   while i < chars.length() && (is_digit(chars[i]) || chars[i] == ',') {
-    if is_digit(chars[i]) {
+    if chars[i] == ',' {
+      if group_len == 0 {
+        return None
+      }
+      if first_group {
+        if group_len > 3 {
+          return None
+        }
+        first_group = false
+      } else if group_len != 3 {
+        return None
+      }
+      seen_comma = true
+      group_len = 0
+    } else {
       seen_digit = true
-      yuan = yuan * 10L + (chars[i].to_int() - '0'.to_int()).to_int64()
+      group_len += 1
+      let digit = (chars[i].to_int() - '0'.to_int()).to_int64()
+      // 分的上限对应元上限 92233720368547758，超过即溢出
+      if yuan > (92233720368547758L - digit) / 10L {
+        return None
+      }
+      yuan = yuan * 10L + digit
     }
     i += 1
   }
-  if !seen_digit {
+  if seen_comma && group_len != 3 {
     return None
   }
-  let mut cents = yuan * 100L
+  let mut frac : Int64 = 0L
   if i < chars.length() && chars[i] == '.' {
     i += 1
     let mut frac_digits = 0
-    let mut frac : Int64 = 0L
     while i < chars.length() && is_digit(chars[i]) {
       frac_digits += 1
       if frac_digits > 2 {
@@ -306,10 +431,13 @@ pub fn parse_yuan(s : String) -> Int64? {
     if frac_digits == 0 {
       return None
     }
+    seen_digit = true
     if frac_digits == 1 {
       frac *= 10L
     }
-    cents += frac
+  }
+  if !seen_digit {
+    return None
   }
   while i < chars.length() && (chars[i] == ' ' || chars[i] == '\t') {
     i += 1
@@ -317,7 +445,17 @@ pub fn parse_yuan(s : String) -> Int64? {
   if i != chars.length() {
     return None
   }
-  Some(if negative { -cents } else { cents })
+  // 元数恰为上限时，分不得超过正数 7 分 / 负数 8 分（Int64 边界）
+  if yuan == 92233720368547758L {
+    if negative && frac > 8L {
+      return None
+    }
+    if !negative && frac > 7L {
+      return None
+    }
+  }
+  let cents = yuan * 100L
+  Some(if negative { -cents - frac } else { cents + frac })
 }
 
 // ---------------------------------------------------------------------------
@@ -329,19 +467,24 @@ pub fn parse_yuan(s : String) -> Int64? {
 /// 例：2020-03-01 入职、2023-08-31 离职，完整月数为 42。
 /// end 早于 start 时返回 0。
 pub fn service_months(start : Date, end : Date) -> Int32 {
-  if end.compare(start) < 0 {
+  if !start.is_valid() || !end.is_valid() || end.compare(start) < 0 {
     return 0
   }
   let end_exclusive = end.add_days(1)
-  let mut months = (end_exclusive.year - start.year) * 12 +
-    (end_exclusive.month - start.month)
-  if start.add_months(months).compare(end_exclusive) > 0 {
-    months -= 1
+  let mut months = (end_exclusive.year.to_int64() - start.year.to_int64()) * 12L +
+    (end_exclusive.month.to_int64() - start.month.to_int64())
+  if months > 2147483647L {
+    return 2147483647
   }
-  if months < 0 {
+  if start.add_months(months.to_int()).compare(end_exclusive) > 0 {
+    months -= 1L
+  }
+  if months < 0L {
     0
+  } else if months > 2147483647L {
+    2147483647
   } else {
-    months
+    months.to_int()
   }
 }
 
@@ -351,7 +494,7 @@ pub fn service_months(start : Date, end : Date) -> Int32 {
 /// 不满六个月的，支付半个月工资。
 /// 例：工作 3 年 6 个月返回 8（即 4 个月）；工作 5 个月返回 1（半个月）。
 pub fn compensation_months_x2(start : Date, end : Date) -> Int32 {
-  if end.compare(start) < 0 {
+  if !start.is_valid() || !end.is_valid() || end.compare(start) < 0 {
     return 0
   }
   let months = service_months(start, end)
@@ -370,17 +513,29 @@ pub fn compensation_months_x2(start : Date, end : Date) -> Int32 {
 }
 
 ///|
-/// 前十二个月窗口内的工资合计与实际月数：数组按时间先后传入，
+/// 前十二个月窗口内工资的商余分解：数组按时间先后传入，
 /// 超过 12 个月时只取最近 12 个月（数组末尾 12 个），更早的月份
-/// 不计入；单个负工资按 0 处理，与其他测算函数的钳制约定一致。
-fn recent_wages_total(monthly_wages_cents : Array[Int64]) -> (Int64, Int32) {
+/// 不计入；单个负工资按 0 处理。返回（各月工资除以窗口月数的商之和、
+/// 余数之和、窗口月数），平均工资 = 商之和 + 余数之和除以窗口月数
+/// 四舍五入。这样即使每月工资都接近 Int64 上限，求和也不会溢出，
+/// 平均值仍然精确。
+fn recent_wages_parts(
+  monthly_wages_cents : Array[Int64],
+) -> (Int64, Int64, Int32) {
   let count = monthly_wages_cents.length()
   let window = if count > 12 { 12 } else { count }
-  let mut total : Int64 = 0L
-  for i in (count - window)..<count {
-    total += clamp_non_negative(monthly_wages_cents[i])
+  if window == 0 {
+    return (0L, 0L, 0)
   }
-  (total, window)
+  let divisor = window.to_int64()
+  let mut quotient_sum : Int64 = 0L
+  let mut remainder_sum : Int64 = 0L
+  for i in (count - window)..<count {
+    let wage = clamp_non_negative(monthly_wages_cents[i])
+    quotient_sum += wage / divisor
+    remainder_sum += wage % divisor
+  }
+  (quotient_sum, remainder_sum, window)
 }
 
 ///|
@@ -388,13 +543,15 @@ fn recent_wages_total(monthly_wages_cents : Array[Int64]) -> (Int64, Int32) {
 /// 传入实际月份的应发工资数组（按时间先后）：满 12 个月取最近
 /// 12 个月平均，传入超过 12 个月时更早的月份不计入；不满 12 个月
 /// 按实际工作月数平均（与司法实践一致）。单个负工资按 0 处理。
-/// 空数组返回 0。结果四舍五入到分。
+/// 空数组返回 0。结果四舍五入到分，极端大额工资下也不溢出。
 pub fn average_monthly_wage(monthly_wages_cents : Array[Int64]) -> Int64 {
-  let (total, window) = recent_wages_total(monthly_wages_cents)
+  let (quotient_sum, remainder_sum, window) = recent_wages_parts(
+    monthly_wages_cents,
+  )
   if window == 0 {
     return 0L
   }
-  div_round(total, window.to_int64())
+  quotient_sum + div_round(remainder_sum, window.to_int64())
 }
 
 ///|
@@ -428,14 +585,18 @@ pub fn severance(
   let mut months_x2 = compensation_months_x2(start, end)
   let mut base = clamp_non_negative(avg_monthly_cents)
   let mut capped = false
-  if local_avg_monthly_cents > 0L && base > local_avg_monthly_cents * 3L {
-    base = local_avg_monthly_cents * 3L
+  let cap_base = mul_sat_non_negative(
+    clamp_non_negative(local_avg_monthly_cents),
+    3L,
+  )
+  if local_avg_monthly_cents > 0L && base > cap_base {
+    base = cap_base
     capped = true
     if months_x2 > 24 {
       months_x2 = 24
     }
   }
-  let amount = div_round(base * months_x2.to_int64(), 2L)
+  let amount = div_round(mul_sat_non_negative(base, months_x2.to_int64()), 2L)
   { months_x2, base_cents: base, capped, amount_cents: amount, }
 }
 
@@ -472,8 +633,12 @@ pub fn TerminationKind::label(self : TerminationKind) -> String {
 #derive(Eq, Debug)
 pub(all) struct TerminationEstimate {
   kind : TerminationKind
-  /// 补偿月数 × 2（半个月为 1）；违法解除时为赔偿金对应的月数 × 2
+  /// 补偿月数 × 2（半个月为 1）；违法解除时为赔偿金对应的月数 × 2。
+  /// 触发三倍封顶时已按年限最高十二年截断
   months_x2 : Int32
+  /// 实际采用的月工资基数（分）；触发三倍封顶时为当地平均工资三倍，
+  /// 与传入的平均工资可能不同，报告中应展示这个数
+  base_cents : Int64
   /// 是否触发三倍封顶
   capped : Bool
   /// 经济补偿（分）；违法解除时为 0
@@ -509,6 +674,7 @@ pub fn estimate_termination(
       {
         kind,
         months_x2: base_result.months_x2,
+        base_cents: base_result.base_cents,
         capped: base_result.capped,
         compensation_cents: base_result.amount_cents,
         notice_pay_cents: 0L,
@@ -526,18 +692,20 @@ pub fn estimate_termination(
       {
         kind,
         months_x2: base_result.months_x2,
+        base_cents: base_result.base_cents,
         capped: base_result.capped,
         compensation_cents: base_result.amount_cents,
         notice_pay_cents: notice,
         damages_cents: 0L,
-        total_cents: base_result.amount_cents + notice,
+        total_cents: add_sat_non_negative(base_result.amount_cents, notice),
       }
     }
     Unlawful => {
-      let damages = base_result.amount_cents * 2L
+      let damages = mul_sat_non_negative(base_result.amount_cents, 2L)
       {
         kind,
         months_x2: base_result.months_x2 * 2,
+        base_cents: base_result.base_cents,
         capped: base_result.capped,
         compensation_cents: 0L,
         notice_pay_cents: 0L,
@@ -555,7 +723,10 @@ pub fn estimate_termination(
 ///|
 /// 日工资（分）= 月工资 ÷ 21.75，四舍五入到分。
 pub fn daily_wage_cents(monthly_wage_cents : Int64) -> Int64 {
-  div_round(clamp_non_negative(monthly_wage_cents) * 100L, 2175L)
+  div_round(
+    mul_sat_non_negative(clamp_non_negative(monthly_wage_cents), 4L),
+    87L,
+  )
 }
 
 ///|
@@ -590,22 +761,34 @@ pub fn overtime_pay(
 ) -> OvertimeResult {
   let wage = clamp_non_negative(monthly_wage_cents)
   let weekday = div_round(
-    wage * clamp_non_negative_int(weekday_minutes).to_int64(),
+    mul_sat_non_negative(
+      wage,
+      clamp_non_negative_int(weekday_minutes).to_int64(),
+    ),
     6960L,
   )
   let rest_day = div_round(
-    wage * clamp_non_negative_int(rest_day_minutes).to_int64(),
+    mul_sat_non_negative(
+      wage,
+      clamp_non_negative_int(rest_day_minutes).to_int64(),
+    ),
     5220L,
   )
   let holiday = div_round(
-    wage * clamp_non_negative_int(holiday_minutes).to_int64(),
+    mul_sat_non_negative(
+      wage,
+      clamp_non_negative_int(holiday_minutes).to_int64(),
+    ),
     3480L,
   )
   {
     weekday_cents: weekday,
     rest_day_cents: rest_day,
     holiday_cents: holiday,
-    total_cents: weekday + rest_day + holiday,
+    total_cents: add_sat_non_negative(
+      add_sat_non_negative(weekday, rest_day),
+      holiday,
+    ),
   }
 }
 
@@ -642,12 +825,15 @@ pub fn annual_leave_prorated(
 ) -> Int32 {
   let calendar_days = clamp_non_negative_int(calendar_days_in_period)
   let capped_days = if calendar_days > 365 { 365 } else { calendar_days }
-  let accrued = capped_days * clamp_non_negative_int(entitlement_days) / 365
-  let remaining = accrued - clamp_non_negative_int(taken_days)
-  if remaining < 0 {
+  // 用 Int64 计算，应休天数取 Int32 极值时也不溢出
+  let accrued = capped_days.to_int64() *
+    clamp_non_negative_int(entitlement_days).to_int64() /
+    365L
+  let remaining = accrued - clamp_non_negative_int(taken_days).to_int64()
+  if remaining < 0L {
     0
   } else {
-    remaining
+    remaining.to_int()
   }
 }
 
@@ -673,8 +859,14 @@ pub fn unused_leave_pay(
   let wage = clamp_non_negative(monthly_wage_cents)
   let days_x2 = clamp_non_negative_int(unused_days_x2).to_int64()
   {
-    total_cents: div_round(wage * days_x2 * 2L, 29L),
-    additional_cents: div_round(wage * days_x2 * 4L, 87L),
+    total_cents: div_round(
+      mul_sat_non_negative(mul_sat_non_negative(wage, days_x2), 2L),
+      29L,
+    ),
+    additional_cents: div_round(
+      mul_sat_non_negative(mul_sat_non_negative(wage, days_x2), 4L),
+      87L,
+    ),
   }
 }
 
@@ -692,8 +884,8 @@ pub fn probation_wage_floor(
   local_minimum_wage_cents : Int64,
 ) -> Int64 {
   let eighty_percent = div_round(
-    clamp_non_negative(contract_wage_cents) * 80L,
-    100L,
+    mul_sat_non_negative(clamp_non_negative(contract_wage_cents), 4L),
+    5L,
   )
   let minimum = clamp_non_negative(local_minimum_wage_cents)
   if eighty_percent > minimum {
@@ -708,6 +900,9 @@ pub fn probation_wage_floor(
 /// 自用工之日起超过一个月不满一年未签的，按月数减 1 计算，
 /// 最多 11 个月。`months_employed` 为未签合同期间的用工月数。
 pub fn no_contract_payable_months(months_employed : Int32) -> Int32 {
+  if months_employed <= 1 {
+    return 0
+  }
   let payable = months_employed - 1
   if payable < 0 {
     0
@@ -726,8 +921,10 @@ pub fn no_contract_double_wage(
   monthly_wage_cents : Int64,
   months_employed : Int32,
 ) -> Int64 {
-  clamp_non_negative(monthly_wage_cents) *
-  no_contract_payable_months(months_employed).to_int64()
+  mul_sat_non_negative(
+    clamp_non_negative(monthly_wage_cents),
+    no_contract_payable_months(months_employed).to_int64(),
+  )
 }
 
 ///|
@@ -735,7 +932,10 @@ pub fn no_contract_double_wage(
 /// 十二个月平均工资的 30% 支付，且不低于劳动合同履行地最低工资标准
 /// （最低工资需调用方另行比较）。
 pub fn non_compete_monthly_floor(avg_monthly_cents : Int64) -> Int64 {
-  div_round(clamp_non_negative(avg_monthly_cents) * 30L, 100L)
+  div_round(
+    mul_sat_non_negative(clamp_non_negative(avg_monthly_cents), 3L),
+    10L,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -746,17 +946,23 @@ pub fn non_compete_monthly_floor(avg_monthly_cents : Int64) -> Int64 {
 /// 把「月数 × 2」格式化为可读月数，如 8 -> `4`，7 -> `3.5`。
 /// 负数保留负号，如 -1 -> `-0.5`，-7 -> `-3.5`。
 pub fn format_months_x2(months_x2 : Int32) -> String {
-  let sign = if months_x2 < 0 { "-" } else { "" }
-  let abs_x2 = if months_x2 < 0 { -months_x2 } else { months_x2 }
-  if abs_x2 % 2 == 0 {
-    sign + (abs_x2 / 2).to_string()
+  let value = months_x2.to_int64()
+  let sign = if value < 0L { "-" } else { "" }
+  let abs_x2 = if value < 0L { -value } else { value }
+  if abs_x2 % 2L == 0L {
+    sign + (abs_x2 / 2L).to_string()
   } else {
-    sign + (abs_x2 / 2).to_string() + ".5"
+    sign + (abs_x2 / 2L).to_string() + ".5"
   }
 }
 
 ///|
 /// 把解除/终止测算结果渲染为 Markdown 报告，便于贴到沟通记录或工单中。
+/// 报告展示测算实际采用的补偿月数与工资基数：触发三倍封顶时
+/// 月数已按十二年截断、基数已按当地平均工资三倍封顶，报告会
+/// 单独列出封顶后基数，不会拿未封顶的平均工资和年限误导核对；
+/// 违法解除时展示赔偿金月数（2N）。金额为 0 的项目也列示，
+/// 便于审计。日期不合法或最后工作日早于入职日期时附核对提醒。
 /// 报告末尾附免责声明。
 pub fn render_termination_report(
   estimate : TerminationEstimate,
@@ -775,39 +981,62 @@ pub fn render_termination_report(
     "\n",
   )
   sb.write_string(
-    "- 工作年限：" +
-    format_months_x2(compensation_months_x2(start, end)) +
-    " 个月补偿基数（完整月数 " +
+    "- 工作年限完整月数：" +
     service_months(start, end).to_string() +
-    " 个月）\n",
+    " 个月\n",
   )
+  if estimate.kind == Unlawful {
+    sb.write_string(
+      "- 赔偿金月数：" +
+      format_months_x2(estimate.months_x2) +
+      " 个月（2N）\n",
+    )
+  } else {
+    sb.write_string(
+      "- 补偿月数：" + format_months_x2(estimate.months_x2) + " 个月\n",
+    )
+  }
   sb.write_string(
     "- 前十二个月平均工资：" +
-    format_yuan(avg_monthly_cents) +
+    format_yuan(clamp_non_negative(avg_monthly_cents)) +
     " 元\n",
   )
   if estimate.capped {
     sb.write_string(
-      "- 已触发三倍封顶（基数按当地平均工资三倍、年限最高十二年）\n",
+      "- 已触发三倍封顶：封顶后基数 " +
+      format_yuan(estimate.base_cents) +
+      " 元/月，年限最高按十二年计算\n",
+    )
+  } else {
+    sb.write_string(
+      "- 测算基数：" + format_yuan(estimate.base_cents) + " 元/月\n",
+    )
+  }
+  if !start.is_valid() || !end.is_valid() || end.compare(start) < 0 {
+    sb.write_string(
+      "- 注意：日期不合法或最后工作日早于入职日期，请核对日期后重新测算\n",
     )
   }
   sb.write_string("\n| 项目 | 金额（元） |\n| --- | ---: |\n")
-  if estimate.compensation_cents > 0L {
-    sb.write_string(
-      "| 经济补偿 | " + format_yuan(estimate.compensation_cents) + " |\n",
-    )
-  }
-  if estimate.notice_pay_cents > 0L {
-    sb.write_string(
-      "| 代通知金 | " + format_yuan(estimate.notice_pay_cents) + " |\n",
-    )
-  }
-  if estimate.damages_cents > 0L {
-    sb.write_string(
-      "| 违法解除赔偿金 | " +
-      format_yuan(estimate.damages_cents) +
-      " |\n",
-    )
+  match estimate.kind {
+    Unlawful =>
+      sb.write_string(
+        "| 违法解除赔偿金 | " +
+        format_yuan(estimate.damages_cents) +
+        " |\n",
+      )
+    NoFaultNotice => {
+      sb.write_string(
+        "| 经济补偿 | " + format_yuan(estimate.compensation_cents) + " |\n",
+      )
+      sb.write_string(
+        "| 代通知金 | " + format_yuan(estimate.notice_pay_cents) + " |\n",
+      )
+    }
+    _ =>
+      sb.write_string(
+        "| 经济补偿 | " + format_yuan(estimate.compensation_cents) + " |\n",
+      )
   }
   sb.write_string(
     "| **合计** | **" + format_yuan(estimate.total_cents) + "** |\n",
@@ -828,13 +1057,19 @@ pub fn sick_leave_pay_floor(
   ratio_percent : Int64,
   local_minimum_wage_cents : Int64,
 ) -> Int64 {
+  // 支付比例超过 100% 没有意义，按 100% 封顶，避免误传算出超工资的下限
+  let ratio = if ratio_percent > 100L {
+    100L
+  } else {
+    clamp_non_negative(ratio_percent)
+  }
   let by_ratio = div_round(
-    clamp_non_negative(monthly_wage_cents) * clamp_non_negative(ratio_percent),
+    mul_sat_non_negative(clamp_non_negative(monthly_wage_cents), ratio),
     100L,
   )
   let floor = div_round(
-    clamp_non_negative(local_minimum_wage_cents) * 80L,
-    100L,
+    mul_sat_non_negative(clamp_non_negative(local_minimum_wage_cents), 4L),
+    5L,
   )
   if by_ratio > floor {
     by_ratio
@@ -859,17 +1094,21 @@ pub fn maternity_leave_days(
   extra_babies : Int32,
   local_extra_days : Int32,
 ) -> Int32 {
-  let mut days = 98
+  let mut days : Int64 = 98L
   if difficult_birth {
-    days += 15
+    days += 15L
   }
   if extra_babies > 0 {
-    days += extra_babies * 15
+    days += extra_babies.to_int64() * 15L
   }
   if local_extra_days > 0 {
-    days += local_extra_days
+    days += local_extra_days.to_int64()
   }
-  days
+  if days > 2147483647L {
+    2147483647
+  } else {
+    days.to_int()
+  }
 }
 
 ///|
@@ -899,7 +1138,10 @@ pub fn maternity_allowance_cents(
   if employer_avg_monthly_cents <= 0L || leave_days <= 0 {
     return 0L
   }
-  div_round(employer_avg_monthly_cents * leave_days.to_int64(), 30L)
+  div_round(
+    mul_sat_non_negative(employer_avg_monthly_cents, leave_days.to_int64()),
+    30L,
+  )
 }
 
 ///|
@@ -949,7 +1191,7 @@ pub fn maternity_pay(
     allowance_cents: allowance,
     wage_equivalent_cents: wage_equivalent,
     top_up_cents: top_up,
-    total_cents: allowance + top_up,
+    total_cents: add_sat_non_negative(allowance, top_up),
   }
 }
 
@@ -972,10 +1214,10 @@ pub fn format_yuan_uppercase(cents : Int64) -> String {
   let small_units = ["", "拾", "佰", "仟"]
   let section_units = ["", "万", "亿", "兆", "京"]
   let negative = cents < 0L
-  let abs_cents = if negative { -cents } else { cents }
-  let yuan = abs_cents / 100L
-  let jiao = (abs_cents % 100L / 10L).to_int()
-  let fen = (abs_cents % 10L).to_int()
+  // 分别对元、角、分取绝对值，避免 cents 为 Int64 最小值时取负溢出
+  let yuan = if negative { -(cents / 100L) } else { cents / 100L }
+  let jiao = (if negative { -(cents % 100L / 10L) } else { cents % 100L / 10L }).to_int()
+  let fen = (if negative { -(cents % 10L) } else { cents % 10L }).to_int()
   let sb = StringBuilder()
   if negative {
     sb.write_string("负")
@@ -1059,7 +1301,7 @@ pub fn prorated_bonus_cents(
     months_in_window
   }
   div_round(
-    clamp_non_negative(bonus_cents) * in_window.to_int64(),
+    mul_sat_non_negative(clamp_non_negative(bonus_cents), in_window.to_int64()),
     bonus_period_months.to_int64(),
   )
 }
@@ -1079,13 +1321,21 @@ pub fn average_monthly_wage_with_bonus(
   bonus_period_months : Int32,
   months_in_window : Int32,
 ) -> Int64 {
-  let (wages_total, window) = recent_wages_total(monthly_wages_cents)
+  let (quotient_sum, remainder_sum, window) = recent_wages_parts(
+    monthly_wages_cents,
+  )
   if window == 0 {
     return 0L
   }
-  let total = wages_total +
-    prorated_bonus_cents(bonus_cents, bonus_period_months, months_in_window)
-  div_round(total, window.to_int64())
+  let divisor = window.to_int64()
+  let bonus_share = prorated_bonus_cents(
+    bonus_cents, bonus_period_months, months_in_window,
+  )
+  // 奖金份额同样做商余分解，极端大额下求和不溢出
+  add_sat_non_negative(
+    add_sat_non_negative(quotient_sum, bonus_share / divisor),
+    div_round(remainder_sum + bonus_share % divisor, divisor),
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,40 +1363,54 @@ pub(all) struct AnnualLeaveBalance {
 ///|
 /// 年休假剩余与跨年结转测算。
 ///
-/// 年休假可以集中、分段或者跨 1 个年度安排。`allow_carryover` 表示
-/// 单位是否允许把当年剩余年休假跨年安排：
-/// - 允许时，剩余天数全部结转下一年（`carryover_x2`），无作废；
-/// - 不允许时，剩余天数当年到期（`expired_x2`），应按未休年休假
-///   折算工资，可用 `unused_leave_pay` 计算金额。
+/// 年休假可以集中、分段或者跨 1 个年度安排。已休天数按
+/// 「先休上年结转、再休当年应休」的顺序抵扣（先到期先休），
+/// 因此上年结转部分当年没休完的到期作废、不能再结转到下下年，
+/// 只有当年应休未休完的部分可以跨年：
+/// - `allow_carryover` 为 true 时，当年应休剩余结转下一年
+///   （`carryover_x2`），上年结转剩余列为到期（`expired_x2`），
+///   到期部分应按未休年休假折算工资；
+/// - 为 false 时，全部剩余当年到期（`expired_x2`），无结转。
 ///
 /// 三个天数参数均为半天单位（×2，如 5 天传 10、4.5 天传 9），
 /// 负数按 0 处理；已休超过「应休 + 结转」时剩余为 0，不倒扣下一年。
+/// 天数取 Int32 极值时内部用 Int64 计算、结果钳制到 Int32 上限，
+/// 不回绕为负数。
 pub fn annual_leave_balance(
   entitlement_days_x2 : Int32,
   carried_in_days_x2 : Int32,
   taken_days_x2 : Int32,
   allow_carryover : Bool,
 ) -> AnnualLeaveBalance {
-  let entitlement = clamp_non_negative_int(entitlement_days_x2)
-  let carried_in = clamp_non_negative_int(carried_in_days_x2)
-  let taken = clamp_non_negative_int(taken_days_x2)
+  let entitlement = clamp_non_negative_int(entitlement_days_x2).to_int64()
+  let carried_in = clamp_non_negative_int(carried_in_days_x2).to_int64()
+  let taken = clamp_non_negative_int(taken_days_x2).to_int64()
   let available = entitlement + carried_in
-  let remaining = if taken >= available { 0 } else { available - taken }
+  let remaining = if taken >= available { 0L } else { available - taken }
+  // 先休上年结转：结转剩余到期，应休剩余才可结转
+  let carried_remaining = if taken >= carried_in {
+    0L
+  } else {
+    carried_in - taken
+  }
+  let entitlement_remaining = remaining - carried_remaining
+  let carryover = if allow_carryover { entitlement_remaining } else { 0L }
+  let expired = remaining - carryover
+  let clamp_i32 = fn(value : Int64) -> Int32 {
+    if value > 2147483647L {
+      2147483647
+    } else {
+      value.to_int()
+    }
+  }
+
   {
-    entitlement_x2: entitlement,
-    carried_in_x2: carried_in,
-    taken_x2: taken,
-    remaining_x2: remaining,
-    carryover_x2: if allow_carryover {
-      remaining
-    } else {
-      0
-    },
-    expired_x2: if allow_carryover {
-      0
-    } else {
-      remaining
-    },
+    entitlement_x2: clamp_i32(entitlement),
+    carried_in_x2: clamp_i32(carried_in),
+    taken_x2: clamp_i32(taken),
+    remaining_x2: clamp_i32(remaining),
+    carryover_x2: clamp_i32(carryover),
+    expired_x2: clamp_i32(expired),
   }
 }
 
