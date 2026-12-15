@@ -528,3 +528,156 @@ test "annual leave carryover across years" {
   )
   assert_eq(next_year.remaining_x2, 0)
 }
+
+///|
+test "boundary: negative wages in average wage and notice pay" {
+  // 单个负工资按 0 处理，不拉低平均工资到负数
+  assert_eq(@moon_labor.average_monthly_wage([-1000000L]), 0L)
+  assert_eq(@moon_labor.average_monthly_wage([-1000000L, 1000000L]), 500000L)
+  assert_eq(@moon_labor.average_monthly_wage([-1000000L, -2000000L]), 0L)
+  // 带奖金版同样钳制负工资
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus(
+      [-1000000L, 1000000L],
+      0L,
+      12,
+      12,
+    ),
+    500000L,
+  )
+  let start = @moon_labor.parse_date("2020-03-01").unwrap()
+  let end = @moon_labor.parse_date("2023-08-31").unwrap()
+  // 平均工资为负且未传上月工资：代通知金按 0，合计不为负
+  let negative_avg = @moon_labor.estimate_termination(
+    NoFaultNotice,
+    start,
+    end,
+    -1000000L,
+    0L,
+    0L,
+  )
+  assert_eq(negative_avg.compensation_cents, 0L)
+  assert_eq(negative_avg.notice_pay_cents, 0L)
+  assert_eq(negative_avg.total_cents, 0L)
+  // 上月工资为正时照常支付，不受负平均工资影响
+  let with_last = @moon_labor.estimate_termination(
+    NoFaultNotice,
+    start,
+    end,
+    -1000000L,
+    0L,
+    1100000L,
+  )
+  assert_eq(with_last.notice_pay_cents, 1100000L)
+  assert_eq(with_last.total_cents, 1100000L)
+  // 上月工资传负数视为未传，用平均工资代替
+  let negative_last = @moon_labor.estimate_termination(
+    NoFaultNotice,
+    start,
+    end,
+    1000000L,
+    0L,
+    -1100000L,
+  )
+  assert_eq(negative_last.notice_pay_cents, 1000000L)
+  assert_eq(negative_last.total_cents, 5000000L)
+  // 违法解除在负平均工资下赔偿金也不为负
+  let unlawful = @moon_labor.estimate_termination(
+    Unlawful,
+    start,
+    end,
+    -1000000L,
+    0L,
+    0L,
+  )
+  assert_eq(unlawful.damages_cents, 0L)
+  assert_eq(unlawful.total_cents, 0L)
+}
+
+///|
+test "boundary: average wage uses only the most recent twelve months" {
+  let twelve = [
+    1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+    1000000L, 1000000L, 1000000L, 1000000L,
+  ]
+  // 恰好 12 个月：全部计入
+  assert_eq(@moon_labor.average_monthly_wage(twelve), 1000000L)
+  // 13 个月：最早一个月（13 万元）不计入，只平均最近 12 个月
+  let thirteen = [
+    13000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+    1000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+  ]
+  assert_eq(@moon_labor.average_monthly_wage(thirteen), 1000000L)
+  // 24 个月：前 12 个月月薪 2 万元、最近 12 个月月薪 1 万元，取最近一年
+  let twenty_four = [
+    2000000L, 2000000L, 2000000L, 2000000L, 2000000L, 2000000L, 2000000L, 2000000L,
+    2000000L, 2000000L, 2000000L, 2000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+    1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L, 1000000L,
+  ]
+  assert_eq(@moon_labor.average_monthly_wage(twenty_four), 1000000L)
+  // 带奖金版同样只取最近 12 个月，且除数是窗口月数 12 不是数组长度 13：
+  // (最近 12 个月工资 12 万元 + 年终奖 12 万元) ÷ 12 = 2 万元
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus(thirteen, 12000000L, 12, 12),
+    2000000L,
+  )
+  // 不满 12 个月仍按实际月数平均
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus(
+      [1000000L, 1000000L],
+      1200000L,
+      12,
+      2,
+    ),
+    1100000L,
+  )
+}
+
+///|
+test "boundary: prorated annual leave capped at full entitlement" {
+  // 日历天数超过 365 封顶：折算不超过全年应休天数
+  assert_eq(@moon_labor.annual_leave_prorated(10, 366, 0), 10)
+  assert_eq(@moon_labor.annual_leave_prorated(10, 730, 0), 10)
+  assert_eq(@moon_labor.annual_leave_prorated(5, 10000, 0), 5)
+  // 封顶后再减已休天数
+  assert_eq(@moon_labor.annual_leave_prorated(5, 10000, 2), 3)
+  assert_eq(@moon_labor.annual_leave_prorated(10, 730, 12), 0)
+  // 恰好 365 天照常折算满额
+  assert_eq(@moon_labor.annual_leave_prorated(10, 365, 0), 10)
+}
+
+///|
+test "boundary: illegal inputs never produce negative payable amounts" {
+  // README 承诺：负数输入统一按 0 处理，不会算出负的应付金额
+  assert_eq(@moon_labor.div_round(100L, -3L), 0L)
+  assert_eq(@moon_labor.annual_leave_days(-12), 0)
+  assert_eq(@moon_labor.no_contract_payable_months(-5), 0)
+  assert_eq(@moon_labor.no_contract_double_wage(1000000L, -5), 0L)
+  assert_eq(@moon_labor.maternity_allowance_cents(-900000L, 98), 0L)
+  assert_eq(@moon_labor.maternity_allowance_cents(900000L, -98), 0L)
+  let maternity = @moon_labor.maternity_pay(-900000L, -1200000L, -98)
+  assert_eq(maternity.leave_days, 0)
+  assert_eq(maternity.allowance_cents, 0L)
+  assert_eq(maternity.top_up_cents, 0L)
+  assert_eq(maternity.total_cents, 0L)
+  // 病假比例为负时按 0 计，仍由最低工资 80% 兜底
+  assert_eq(@moon_labor.sick_leave_pay_floor(1000000L, -60L, 250000L), 200000L)
+  assert_eq(@moon_labor.hourly_wage_cents(-870000L), 0L)
+  assert_eq(@moon_labor.unused_leave_pay(-870000L, 10).total_cents, 0L)
+  assert_eq(
+    @moon_labor.average_monthly_wage_with_bonus([1000000L], -12000000L, 12, 12),
+    1000000L,
+  )
+}
+
+///|
+test "format months x2 including negatives" {
+  assert_eq(@moon_labor.format_months_x2(0), "0")
+  assert_eq(@moon_labor.format_months_x2(1), "0.5")
+  assert_eq(@moon_labor.format_months_x2(7), "3.5")
+  assert_eq(@moon_labor.format_months_x2(8), "4")
+  // 负数保留负号，不能把 -0.5 显示成 0.5
+  assert_eq(@moon_labor.format_months_x2(-1), "-0.5")
+  assert_eq(@moon_labor.format_months_x2(-7), "-3.5")
+  assert_eq(@moon_labor.format_months_x2(-8), "-4")
+}

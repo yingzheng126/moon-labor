@@ -370,19 +370,31 @@ pub fn compensation_months_x2(start : Date, end : Date) -> Int32 {
 }
 
 ///|
+/// 前十二个月窗口内的工资合计与实际月数：数组按时间先后传入，
+/// 超过 12 个月时只取最近 12 个月（数组末尾 12 个），更早的月份
+/// 不计入；单个负工资按 0 处理，与其他测算函数的钳制约定一致。
+fn recent_wages_total(monthly_wages_cents : Array[Int64]) -> (Int64, Int32) {
+  let count = monthly_wages_cents.length()
+  let window = if count > 12 { 12 } else { count }
+  let mut total : Int64 = 0L
+  for i in (count - window)..<count {
+    total += clamp_non_negative(monthly_wages_cents[i])
+  }
+  (total, window)
+}
+
+///|
 /// 解除/终止劳动合同前十二个月的平均工资（分）。
-/// 传入实际月份的应发工资数组：满 12 个月取 12 个月平均，
-/// 不满 12 个月按实际工作月数平均（与司法实践一致）。
+/// 传入实际月份的应发工资数组（按时间先后）：满 12 个月取最近
+/// 12 个月平均，传入超过 12 个月时更早的月份不计入；不满 12 个月
+/// 按实际工作月数平均（与司法实践一致）。单个负工资按 0 处理。
 /// 空数组返回 0。结果四舍五入到分。
 pub fn average_monthly_wage(monthly_wages_cents : Array[Int64]) -> Int64 {
-  if monthly_wages_cents.length() == 0 {
+  let (total, window) = recent_wages_total(monthly_wages_cents)
+  if window == 0 {
     return 0L
   }
-  let mut total : Int64 = 0L
-  for wage in monthly_wages_cents {
-    total += wage
-  }
-  div_round(total, monthly_wages_cents.length().to_int64())
+  div_round(total, window.to_int64())
 }
 
 ///|
@@ -478,7 +490,8 @@ pub(all) struct TerminationEstimate {
 /// 按情形测算解除/终止劳动合同应付金额。
 ///
 /// - `last_month_wage_cents`：代通知金按上一个月工资标准支付；
-///   传 0 时用平均工资代替。仅 `NoFaultNotice` 情形用到。
+///   传 0 或负数时用平均工资代替，平均工资为负时按 0 处理，
+///   代通知金不会为负。仅 `NoFaultNotice` 情形用到。
 /// - 其余参数同 `severance`。
 pub fn estimate_termination(
   kind : TerminationKind,
@@ -503,11 +516,13 @@ pub fn estimate_termination(
         total_cents: base_result.amount_cents,
       }
     NoFaultNotice => {
-      let notice = if last_month_wage_cents > 0L {
-        last_month_wage_cents
-      } else {
-        avg_monthly_cents
-      }
+      let notice = clamp_non_negative(
+        if last_month_wage_cents > 0L {
+          last_month_wage_cents
+        } else {
+          avg_monthly_cents
+        },
+      )
       {
         kind,
         months_x2: base_result.months_x2,
@@ -618,14 +633,16 @@ pub fn annual_leave_days(cumulative_service_months : Int32) -> Int32 {
 /// 入职或离职当年的年休假折算天数：
 /// （当年度在本单位已过日历天数 ÷ 365）× 全年应休天数，折算后不足
 /// 1 整天的部分不享受年休假；再减去当年已休天数，最低为 0。
+/// 日历天数按 365 封顶（闰年传 366 或误传多年天数时，折算结果
+/// 不超过全年应休天数）。
 pub fn annual_leave_prorated(
   entitlement_days : Int32,
   calendar_days_in_period : Int32,
   taken_days : Int32,
 ) -> Int32 {
-  let accrued = clamp_non_negative_int(calendar_days_in_period) *
-    clamp_non_negative_int(entitlement_days) /
-    365
+  let calendar_days = clamp_non_negative_int(calendar_days_in_period)
+  let capped_days = if calendar_days > 365 { 365 } else { calendar_days }
+  let accrued = capped_days * clamp_non_negative_int(entitlement_days) / 365
   let remaining = accrued - clamp_non_negative_int(taken_days)
   if remaining < 0 {
     0
@@ -727,11 +744,14 @@ pub fn non_compete_monthly_floor(avg_monthly_cents : Int64) -> Int64 {
 
 ///|
 /// 把「月数 × 2」格式化为可读月数，如 8 -> `4`，7 -> `3.5`。
+/// 负数保留负号，如 -1 -> `-0.5`，-7 -> `-3.5`。
 pub fn format_months_x2(months_x2 : Int32) -> String {
-  if months_x2 % 2 == 0 {
-    (months_x2 / 2).to_string()
+  let sign = if months_x2 < 0 { "-" } else { "" }
+  let abs_x2 = if months_x2 < 0 { -months_x2 } else { months_x2 }
+  if abs_x2 % 2 == 0 {
+    sign + (abs_x2 / 2).to_string()
   } else {
-    (months_x2 / 2).to_string() + ".5"
+    sign + (abs_x2 / 2).to_string() + ".5"
   }
 }
 
@@ -1048,7 +1068,9 @@ pub fn prorated_bonus_cents(
 /// 计入期间性奖金分摊后的前十二个月平均工资（分）：
 /// （窗口内各月应发工资之和 + 分摊进窗口的奖金份额）÷ 实际月数。
 ///
-/// `monthly_wages_cents` 为窗口内实际月份的应发工资（不含该笔奖金），
+/// `monthly_wages_cents` 为实际月份的应发工资（不含该笔奖金，
+/// 按时间先后传入；超过 12 个月时只取最近 12 个月，与
+/// `average_monthly_wage` 一致，单个负工资按 0 处理），
 /// 其余参数同 `prorated_bonus_cents`。工资数组为空时返回 0
 /// （没有可平均的月份，分摊份额无从落位）。
 pub fn average_monthly_wage_with_bonus(
@@ -1057,17 +1079,13 @@ pub fn average_monthly_wage_with_bonus(
   bonus_period_months : Int32,
   months_in_window : Int32,
 ) -> Int64 {
-  if monthly_wages_cents.length() == 0 {
+  let (wages_total, window) = recent_wages_total(monthly_wages_cents)
+  if window == 0 {
     return 0L
   }
-  let mut total : Int64 = 0L
-  for wage in monthly_wages_cents {
-    total += clamp_non_negative(wage)
-  }
-  total += prorated_bonus_cents(
-    bonus_cents, bonus_period_months, months_in_window,
-  )
-  div_round(total, monthly_wages_cents.length().to_int64())
+  let total = wages_total +
+    prorated_bonus_cents(bonus_cents, bonus_period_months, months_in_window)
+  div_round(total, window.to_int64())
 }
 
 // ---------------------------------------------------------------------------

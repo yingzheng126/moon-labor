@@ -36,7 +36,15 @@ moon run cmd/main  # 运行示例：三种解除情形测算 + 加班费 + 未�
 | **合计** | **50,000.00** |
 ```
 
-在自己的代码中使用：
+在自己的代码中使用：先在 `moon.pkg` 里导入本包并起别名 `@labor`
+（不起别名时默认别名是 `@moon_labor`，把下面代码里的 `@labor`
+换成 `@moon_labor` 即可）：
+
+```text
+import {
+  "yingzheng126/moon_labor" @labor,
+}
+```
 
 ```moonbit
 let start = @labor.parse_date("2020-03-01").unwrap()
@@ -54,7 +62,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 
 - `service_months(start, end)`：工作年限折算的完整月数。`end` 为最后工作日（含当日）。
 - `compensation_months_x2(start, end)`：补偿月数 × 2（半个月为 1）。每满一年一个月；六个月以上不满一年按一年；不满六个月半个月。
-- `average_monthly_wage(wages)`：前十二个月平均工资；不满十二个月按实际月数平均。
+- `average_monthly_wage(wages)`：前十二个月平均工资，工资数组按时间先后传入，超过十二个月只取最近十二个月；不满十二个月按实际月数平均；单个负工资按 0 处理。
 - `prorated_bonus_cents(bonus, period_months, months_in_window)` / `average_monthly_wage_with_bonus(wages, bonus, period_months, months_in_window)`：年终奖等期间性奖金按考核期落在前十二个月窗口内的比例分摊计入平均工资（《劳动合同法实施条例》第二十七条，平均工资包括奖金等货币性收入）。
 - `severance(start, end, avg, local_avg)`：经济补偿。平均工资高于本地区上年度职工月平均工资三倍时，按三倍支付且年限最高十二年（`local_avg` 传 0 表示不做封顶判断）。
 - `estimate_termination(kind, ...)`：按情形测算，`kind` 取值：
@@ -73,7 +81,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 ### 带薪年休假（《职工带薪年休假条例》及实施办法）
 
 - `annual_leave_days(cumulative_service_months)`：累计工作满 1 年不满 10 年 5 天，满 10 年不满 20 年 10 天，满 20 年 15 天。
-- `annual_leave_prorated(entitlement, calendar_days, taken)`：入职/离职当年折算，（已过日历天数 ÷ 365）× 全年应休，不足 1 整天不享受。
+- `annual_leave_prorated(entitlement, calendar_days, taken)`：入职/离职当年折算，（已过日历天数 ÷ 365）× 全年应休，不足 1 整天不享受；日历天数按 365 封顶，折算不超过全年应休。
 - `unused_leave_pay(monthly, unused_days_x2)`：未休年假按日工资 300% 支付，含正常工资；`additional_cents` 为另行支付的 200% 部分。
 - `annual_leave_balance(entitlement_x2, carried_in_x2, taken_x2, allow_carryover)` / `annual_leave_remaining_x2(...)`：年休假剩余与跨年结转（条例第五条，年休假可跨 1 个年度安排）；天数以半天为单位（×2），不允许结转时剩余天数列为当年到期、应折算工资。
 
@@ -89,6 +97,7 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 - `probation_wage_floor(contract_wage, local_minimum_wage)`：试用期工资不低于约定工资 80% 且不低于当地最低工资。
 - `no_contract_payable_months(months)` / `no_contract_double_wage(wage, months)`：未签书面劳动合同二倍工资差额，自用工满一个月起算，最多 11 个月。
 - `non_compete_monthly_floor(avg)`：竞业限制补偿未约定时按平均工资 30% 的月下限（还需与当地最低工资比较）。
+- `sick_leave_pay_floor(monthly, ratio_percent, local_minimum)`：病假工资下限。支付比例由各地规定（常见 60%–100%），以百分比传入；同时不得低于当地最低工资标准的 80%，取两者较高者。
 
 ### 日期与金额工具
 
@@ -119,12 +128,15 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 | `annual_leave_remaining_x2(ent_x2, carried_x2, taken_x2)` | 剩余年假（半天单位） | `Int32` |
 | `unused_leave_pay(monthly, unused_days_x2)` | 未休年假 300% 折算 | `UnusedLeaveResult` |
 | `probation_wage_floor(contract, local_minimum)` | 试用期工资下限 | 分 |
+| `no_contract_payable_months(months)` | 未签合同二倍工资可主张月数（最多 11） | `Int32` |
 | `no_contract_double_wage(monthly, months)` | 未签合同二倍工资差额 | 分 |
 | `non_compete_monthly_floor(avg)` | 竞业补偿月下限 | 分 |
 | `sick_leave_pay_floor(monthly, ratio_percent, local_minimum)` | 病假工资下限 | 分 |
 | `maternity_leave_days(difficult, extra_babies, local_extra)` | 产假天数 | `Int32` |
 | `miscarriage_leave_days(pregnancy_months)` | 流产产假天数 | `Int32` |
+| `maternity_allowance_cents(employer_avg, leave_days)` | 生育津贴（月平均工资 ÷ 30 × 天数） | 分 |
 | `maternity_pay(employer_avg, own_wage, leave_days)` | 产假津贴与单位补差 | `MaternityPayResult` |
+| `format_months_x2(months_x2)` | 补偿月数格式化（如 7 -> `3.5`） | `String` |
 | `format_yuan(cents)` / `parse_yuan(s)` | 分与元字符串互转 | `String` / `Int64?` |
 | `format_yuan_uppercase(cents)` | 中文大写金额 | `String` |
 | `parse_date(s)` / `days_between(a, b)` | 日期解析与差 | `Date?` / `Int64` |
@@ -169,7 +181,7 @@ println(@labor.format_yuan(pay.top_up_cents))    // 单位补足差额
 ## 设计约定
 
 - **金额用分、时长用分钟、天数用半天单位**：全程整数运算，结果可复现、可审计。
-- **边界输入钳制**：工资、天数、分钟数等负数输入统一按 0 处理，不会算出负的应付金额；入职当天离职按不满六个月计半个月补偿，超长工龄在三倍封顶时年限最高十二年。
+- **边界输入钳制**：工资、天数、分钟数等负数输入统一按 0 处理，不会算出负的应付金额（平均工资里的单个负工资、代通知金同样钳制）；入职当天离职按不满六个月计半个月补偿，超长工龄在三倍封顶时年限最高十二年；平均工资传入超过十二个月只取最近十二个月，年休假折算的日历天数按 365 封顶。以上每条都有对应边界测试。
 - **地方参数外置**：最低工资、当地平均工资由调用方传入，库内不硬编码任何城市数据。
 - **分项列示**：测算结果把经济补偿、代通知金、赔偿金分开返回，便于核对而不是只给一个总数。
 
