@@ -180,6 +180,29 @@ println(@labor.format_yuan(pay.top_up_cents))    // 单位补足差额
 - 未签劳动合同二倍工资按固定月工资测算；各月工资不同时应逐月计算相加。
 - 年休假折算按实施办法的 365 天公式；各地执行口径如有差异，以当地规定为准。
 
+## English summary
+
+MoonLabor is a pure-MoonBit, zero-dependency library for calculating
+amounts owed under Chinese labor law: severance pay for termination of
+an employment contract (N, N+1 and 2N under the Labor Contract Law),
+overtime pay (150% / 200% / 300%), paid annual leave entitlement and
+payout for unused leave, probation wage floors, double-wage liability
+for failing to sign a written contract, non-compete compensation
+floors, sick-leave pay floors, and maternity leave days with maternity
+allowance and employer top-up. It also formats amounts in Chinese
+financial uppercase characters for receipts and settlement agreements.
+
+All money is represented in fen (cents) as `Int64` to avoid floating
+point error, and divisions round to the nearest fen. Local parameters
+such as the local minimum wage and the previous year's average wage
+are passed in by the caller; the library hard-codes no city data.
+Results itemize each component (severance, notice pay, damages) so
+they can be audited rather than trusted as a single total.
+
+This library only computes amounts; it is not legal advice. Run
+`moon test` for the test suite and `moon run cmd/main` for a runnable
+example.
+
 ## 许可证
 
 MIT。原创实现，规则依据《中华人民共和国劳动合同法》《职工带薪年休假条例》《企业职工带薪年休假实施办法》及相关司法解释的公开条文。
