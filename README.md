@@ -1,6 +1,6 @@
 # MoonLabor — 中国劳动权益金额计算库
 
-纯 MoonBit 实现、零外部依赖的劳动权益金额测算库。覆盖《劳动合同法》下最常见的几笔钱：解除/终止劳动合同的经济补偿（N、N+1、2N）、加班费、带薪年休假天数与未休年假折算工资、试用期工资下限、未签书面劳动合同的二倍工资差额、竞业限制补偿下限、产假与生育津贴。
+纯 MoonBit 实现、零外部依赖的劳动权益金额测算库。覆盖《劳动合同法》下最常见的几笔钱：解除/终止劳动合同的经济补偿（N、N+1、2N）、加班费、带薪年休假天数与未休年假折算工资、试用期工资下限与试用期期限上限及超期赔偿、未签书面劳动合同的二倍工资差额、竞业限制补偿下限、病假工资下限、产假与生育津贴。
 
 所有金额一律以「分」为单位用 `Int64` 表示，避免浮点误差；除法结果四舍五入到分。
 
@@ -96,7 +96,9 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 
 ### 其他下限与差额
 
-- `probation_wage_floor(contract_wage, local_minimum_wage)`：试用期工资不低于约定工资 80% 且不低于当地最低工资。
+- `probation_wage_floor(contract_wage, local_minimum_wage)`：试用期工资不低于约定工资 80% 且不低于当地最低工资（第二十条）。
+- `probation_max_months(contract_months, task_based)`：试用期期限上限（第十九条）。以完成一定工作任务为期限或合同期限不满三个月不得约定试用期（返回 0）；三个月以上不满一年不超过一个月；一年以上不满三年不超过二个月；三年以上固定期限和无固定期限不超过六个月（无固定期限传 36 或更大值）。
+- `probation_overrun(contract_months, task_based, agreed_probation_months_x2, regular_monthly_wage)`：违法约定试用期且已履行的超期赔偿（第八十三条），超过法定上限的部分按试用期满月工资标准支付；约定试用期长度以半个月为单位传入（×2，如 3 个月传 6），实际超期天数折算为半月单位的口径各地与个案不一，由调用方折算后传入，本库不做天数折算。结果分开列示法定上限、超期半月数与赔偿金额。
 - `no_contract_payable_months(months)` / `no_contract_double_wage(wage, months)`：未签书面劳动合同二倍工资差额，自用工满一个月起算，最多 11 个月。
 - `non_compete_monthly_floor(avg)`：竞业限制补偿未约定时按平均工资 30% 的月下限（还需与当地最低工资比较）。
 - `sick_leave_pay_floor(monthly, ratio_percent, local_minimum)`：病假工资下限。支付比例由各地规定（常见 60%–100%），以百分比传入，超过 100% 按 100% 封顶；同时不得低于当地最低工资标准的 80%，取两者较高者。
@@ -130,6 +132,8 @@ println(@labor.format_yuan(estimate.total_cents)) // "50,000.00"
 | `annual_leave_remaining_x2(ent_x2, carried_x2, taken_x2)` | 剩余年假（半天单位） | `Int32` |
 | `unused_leave_pay(monthly, unused_days_x2)` | 未休年假 300% 折算 | `UnusedLeaveResult` |
 | `probation_wage_floor(contract, local_minimum)` | 试用期工资下限 | 分 |
+| `probation_max_months(contract_months, task_based)` | 试用期期限上限 | `Int32`（月） |
+| `probation_overrun(contract_months, task_based, agreed_x2, regular_wage)` | 试用期超期赔偿（上限/超期/金额分开列示） | `ProbationOverrunResult` |
 | `no_contract_payable_months(months)` | 未签合同二倍工资可主张月数（最多 11） | `Int32` |
 | `no_contract_double_wage(monthly, months)` | 未签合同二倍工资差额 | 分 |
 | `non_compete_monthly_floor(avg)` | 竞业补偿月下限 | 分 |
@@ -195,7 +199,7 @@ println(@labor.format_yuan(pay.top_up_cents))    // 单位补足差额
 ## 限制
 
 - 不处理社保、公积金、个税的计算；平均工资应为应发工资口径，由调用方确认。
-- 不判断解除情形本身是否合法（如是否构成违法解除），只按给定情形测算金额。
+- 不判断解除情形本身是否合法（如是否构成违法解除），只按给定情形测算金额；试用期同理，不判断是否构成二次约定试用期（第十九条同一用人单位与同一劳动者只能约定一次），只按合同期限算上限与超期赔偿。
 - 未签劳动合同二倍工资按固定月工资测算；各月工资不同时应逐月计算相加。
 - 年休假折算按实施办法的 365 天公式；各地执行口径如有差异，以当地规定为准。
 - 年休假结转按「先休上年结转」的抵扣顺序测算；单位内部规定不同抵扣顺序时，结果需按其规定调整。
@@ -207,7 +211,9 @@ MoonLabor is a pure-MoonBit, zero-dependency library for calculating
 amounts owed under Chinese labor law: severance pay for termination of
 an employment contract (N, N+1 and 2N under the Labor Contract Law),
 overtime pay (150% / 200% / 300%), paid annual leave entitlement and
-payout for unused leave, probation wage floors, double-wage liability
+payout for unused leave, probation wage floors, probation duration
+caps with compensation for unlawfully long probation already served,
+double-wage liability
 for failing to sign a written contract, non-compete compensation
 floors, sick-leave pay floors, and maternity leave days with maternity
 allowance and employer top-up. It also formats amounts in Chinese

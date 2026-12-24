@@ -1068,3 +1068,150 @@ test "uppercase across sections and round trips" {
     )
   }
 }
+
+///|
+test "probation duration cap and overrun compensation" {
+  // 第十九条：不满三个月或以完成任务为期限不得约定试用期
+  assert_eq(@moon_labor.probation_max_months(2, false), 0)
+  assert_eq(@moon_labor.probation_max_months(0, false), 0)
+  assert_eq(@moon_labor.probation_max_months(-12, false), 0)
+  assert_eq(@moon_labor.probation_max_months(36, true), 0)
+  // 三个月以上不满一年不超过一个月
+  assert_eq(@moon_labor.probation_max_months(3, false), 1)
+  assert_eq(@moon_labor.probation_max_months(11, false), 1)
+  // 一年以上不满三年不超过二个月
+  assert_eq(@moon_labor.probation_max_months(12, false), 2)
+  assert_eq(@moon_labor.probation_max_months(35, false), 2)
+  // 三年以上及无固定期限不超过六个月
+  assert_eq(@moon_labor.probation_max_months(36, false), 6)
+  assert_eq(@moon_labor.probation_max_months(120, false), 6)
+  // 一年期合同（上限 2 个月）约定 3 个月试用期、转正月薪 10000 元：
+  // 超期 1 个月，赔偿 10000 元
+  let overrun = @moon_labor.probation_overrun(12, false, 6, 1000000L)
+  assert_eq(overrun.max_probation_months, 2)
+  assert_eq(overrun.excess_months_x2, 2)
+  assert_eq(overrun.compensation_cents, 1000000L)
+  // 不满三个月的合同约定 1 个月试用期：整段都是超期
+  let no_probation = @moon_labor.probation_overrun(2, false, 2, 800000L)
+  assert_eq(no_probation.max_probation_months, 0)
+  assert_eq(no_probation.excess_months_x2, 2)
+  assert_eq(no_probation.compensation_cents, 800000L)
+  // 约定未超上限：无超期、无赔偿
+  let lawful = @moon_labor.probation_overrun(36, false, 12, 1000000L)
+  assert_eq(lawful.excess_months_x2, 0)
+  assert_eq(lawful.compensation_cents, 0L)
+  // 超期半个月按转正月薪一半赔偿，奇数分四舍五入
+  let half = @moon_labor.probation_overrun(12, false, 5, 999999L)
+  assert_eq(half.excess_months_x2, 1)
+  assert_eq(half.compensation_cents, 500000L)
+  // 负数参数钳制为 0，不产生负赔偿
+  let negative = @moon_labor.probation_overrun(12, false, -6, -1000000L)
+  assert_eq(negative.excess_months_x2, 0)
+  assert_eq(negative.compensation_cents, 0L)
+  let negative_wage = @moon_labor.probation_overrun(12, false, 6, -1000000L)
+  assert_eq(negative_wage.compensation_cents, 0L)
+  // 极端大额工资下饱和不回绕为负
+  let extreme = @moon_labor.probation_overrun(
+    12, false, 2147483647, 9223372036854775807L,
+  )
+  assert_true(extreme.compensation_cents > 0L)
+}
+
+///|
+test "property: yuan round trip and date inverse over sweeps" {
+  // 金额格式化与解析往返：正负扫一遍，含 Int64 两端
+  let mut cents = -100000L
+  while cents <= 100000L {
+    assert_eq(
+      @moon_labor.parse_yuan(@moon_labor.format_yuan(cents)),
+      Some(cents),
+    )
+    cents += 997L
+  }
+  for extreme in [
+    9223372036854775807L,
+    -9223372036854775807L - 1L,
+    9223372036854775800L,
+    -9223372036854775800L,
+  ] {
+    assert_eq(
+      @moon_labor.parse_yuan(@moon_labor.format_yuan(extreme)),
+      Some(extreme),
+    )
+  }
+  // 日期加减互逆且与 days_between 一致，跨闰年 2024-02-29 前后扫
+  let base = @moon_labor.parse_date("2023-12-15").unwrap()
+  let mut offset = -800
+  while offset <= 800 {
+    assert_eq(base.add_days(offset).add_days(-offset).to_string(), "2023-12-15")
+    assert_eq(
+      @moon_labor.days_between(base, base.add_days(offset)),
+      offset.to_int64(),
+    )
+    offset += 1
+  }
+  // parse_date 与 to_string 往返（含闰日与月末）
+  for text in [
+    "2024-02-29", "2023-02-28", "2000-02-29", "1900-02-28",
+    "2026-01-31", "2026-12-31", "0001-01-01", "9999-12-31",
+  ] {
+    assert_eq(@moon_labor.parse_date(text).unwrap().to_string(), text)
+  }
+}
+
+///|
+test "property: monotonicity and leave balance invariants" {
+  // 补偿月数与经济补偿随离职日推后单调不减
+  let start = @moon_labor.parse_date("2020-01-15").unwrap()
+  let mut prev_months_x2 = -1
+  let mut prev_amount = -1L
+  let mut offset = 0
+  while offset < 3650 {
+    let end = start.add_days(offset)
+    let months_x2 = @moon_labor.compensation_months_x2(start, end)
+    let amount = @moon_labor.severance(start, end, 1000000L, 0L).amount_cents
+    assert_true(months_x2 >= prev_months_x2)
+    assert_true(amount >= prev_amount)
+    prev_months_x2 = months_x2
+    prev_amount = amount
+    offset += 7
+  }
+  // 试用期上限随合同期限单调不减
+  let mut prev_cap = -1
+  let mut contract = 0
+  while contract <= 60 {
+    let cap = @moon_labor.probation_max_months(contract, false)
+    assert_true(cap >= prev_cap)
+    prev_cap = cap
+    contract += 1
+  }
+  // 年休假结转不变量：剩余 = 结转 + 到期，各项非负且不超可用总量
+  let mut entitlement = 0
+  while entitlement <= 30 {
+    let mut carried = 0
+    while carried <= 20 {
+      let mut taken = 0
+      while taken <= 40 {
+        for allow in [true, false] {
+          let balance = @moon_labor.annual_leave_balance(
+            entitlement, carried, taken, allow,
+          )
+          assert_eq(
+            balance.remaining_x2,
+            balance.carryover_x2 + balance.expired_x2,
+          )
+          assert_true(balance.remaining_x2 >= 0)
+          assert_true(balance.carryover_x2 >= 0)
+          assert_true(balance.expired_x2 >= 0)
+          assert_true(balance.remaining_x2 <= entitlement + carried)
+          if !allow {
+            assert_eq(balance.carryover_x2, 0)
+          }
+        }
+        taken += 3
+      }
+      carried += 2
+    }
+    entitlement += 2
+  }
+}

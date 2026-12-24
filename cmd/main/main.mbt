@@ -53,6 +53,16 @@ fn main {
     @labor.format_yuan(maternity.total_cents) +
     " 元",
   )
+  // 试用期超期赔偿：一年期合同法定上限 2 个月，约定了 3 个月，
+  // 超出的 1 个月按转正月薪 10000 元赔偿。
+  let probation = @labor.probation_overrun(12, false, 6, avg)
+  println(
+    "试用期超期示例（一年期合同约定试用期 3 个月，上限 " +
+    probation.max_probation_months.to_string() +
+    " 个月）：超期赔偿 " +
+    @labor.format_yuan(probation.compensation_cents) +
+    " 元",
+  )
   // 中文大写金额：解除协议、收据等财务票据场景防涂改。
   println(
     "大写金额示例（50,000.00 元）：" +
