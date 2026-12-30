@@ -1128,12 +1128,13 @@ test "property: yuan round trip and date inverse over sweeps" {
     )
     cents += 997L
   }
-  for extreme in [
-    9223372036854775807L,
-    -9223372036854775807L - 1L,
-    9223372036854775800L,
-    -9223372036854775800L,
-  ] {
+  for
+    extreme in [
+      9223372036854775807L,
+      -9223372036854775807L - 1L,
+      9223372036854775800L,
+      -9223372036854775800L,
+    ] {
     assert_eq(
       @moon_labor.parse_yuan(@moon_labor.format_yuan(extreme)),
       Some(extreme),
@@ -1151,10 +1152,11 @@ test "property: yuan round trip and date inverse over sweeps" {
     offset += 1
   }
   // parse_date 与 to_string 往返（含闰日与月末）
-  for text in [
-    "2024-02-29", "2023-02-28", "2000-02-29", "1900-02-28",
-    "2026-01-31", "2026-12-31", "0001-01-01", "9999-12-31",
-  ] {
+  for
+    text in [
+      "2024-02-29", "2023-02-28", "2000-02-29", "1900-02-28", "2026-01-31", "2026-12-31",
+      "0001-01-01", "9999-12-31",
+    ] {
     assert_eq(@moon_labor.parse_date(text).unwrap().to_string(), text)
   }
 }

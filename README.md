@@ -6,6 +6,23 @@
 
 > 本库只做金额测算，不构成法律意见。具体个案请咨询专业人士；各地最低工资、上年度职工月平均工资等地方参数需由调用方传入。
 
+## 安装
+
+需要 MoonBit 工具链（moonc 不低于 1.0.0-rc3）。作为依赖加入自己的模块：
+
+```bash
+moon add yingzheng126/moon_labor
+```
+
+或克隆源码直接运行测试与示例：
+
+```bash
+git clone https://github.com/yingzheng126/moon-labor.git
+cd moon-labor
+moon test
+moon run cmd/main
+```
+
 ## 真实使用场景
 
 - **劳动者**：离职谈判前先算清自己应得的 N / N+1 / 2N、未休年假折算和加班费，心里有底再谈。
@@ -17,6 +34,16 @@
 ```bash
 moon test          # 运行全部单元测试
 moon run cmd/main  # 运行示例：三种解除情形测算 + 加班费 + 未休年假
+```
+
+`cmd/main` 同时是命令行工具，子命令按参数测算，`--json` 输出机器可读结果，
+`--help` 查看全部选项：
+
+```bash
+moon run cmd/main -- termination --kind no-fault --start 2020-03-01 --end 2023-08-31 --avg 10000
+moon run cmd/main -- overtime --wage 10000 --weekday-min 120 --rest-min 480 --json
+moon run cmd/main -- leave --wage 10000 --unused-days 5 --service-months 120
+moon run cmd/main -- probation --contract-months 12 --agreed-months 3 --wage 10000
 ```
 
 示例输出（节选）：
