@@ -1,5 +1,6 @@
 import {
   "yingzheng126/moon_labor" @labor,
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")
